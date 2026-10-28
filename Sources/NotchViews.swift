@@ -144,10 +144,6 @@ struct NotchRootView: View {
                 if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
             }
         ))
-        Toggle("音柱跟随声音", isOn: Binding(
-            get: { model.followsAudio },
-            set: { model.followsAudio = $0 }
-        ))
         Divider()
         Button("退出浮屿") { NSApp.terminate(nil) }
     }
@@ -243,9 +239,9 @@ struct CollapsedView: View {
     }
 }
 
-/// 跳动的音柱，颜色取封面主色（像 iPhone 灵动岛）。
-/// 能拿到系统声音时跟着真实的低音 → 高音跳；拿不到（没授权、没声音）就用循环的假动画。
-/// 都用 Core Animation 做，浮屿自己不用每帧重画 SwiftUI。
+/// 跳动的音柱，颜色取封面主色（像 iPhone 灵动岛）；暂停时停住。
+/// 跟真实声音跳需要录音权限，系统会一直亮紫色指示灯，用户不要，所以用循环动画。
+/// 用 Core Animation 做：动画交给系统的渲染进程，浮屿自己不用每帧重画。
 struct AudioBars: NSViewRepresentable {
     var tint: NSColor?
     var isPlaying = true
@@ -259,16 +255,13 @@ struct AudioBars: NSViewRepresentable {
 
 final class AudioBarsView: NSView {
     private let bars: [CALayer] = (0..<4).map { _ in CALayer() }
-    private var link: CADisplayLink?
-    private var live = false
     /// 暂停时停住的样子：高低错落的一排，看得出是音柱
     private static let restHeights: [CGFloat] = [0.45, 0.75, 0.55, 0.35]
 
-    /// 暂停时音柱平滑落到静止的高度，也不再取电平
+    /// 暂停时音柱平滑落到静止的高度
     var isPlaying = true {
         didSet {
             guard isPlaying != oldValue else { return }
-            link?.isPaused = !isPlaying
             if isPlaying { startFakeAnimation() } else { freeze(animated: true) }
         }
     }
@@ -294,7 +287,6 @@ final class AudioBarsView: NSView {
 
     /// 从当前跳到的位置平滑落到静止高度，不会「咔」地一下跳过去
     private func freeze(animated: Bool) {
-        live = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for bar in bars {
@@ -317,41 +309,6 @@ final class AudioBarsView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    /// 只在音柱显示在屏幕上时每秒取 30 次电平
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        link?.invalidate()
-        link = nil
-        guard window != nil else { return }
-        let link = displayLink(target: self, selector: #selector(tick))
-        link.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
-        link.add(to: .main, forMode: .common)
-        link.isPaused = !isPlaying
-        self.link = link
-    }
-
-    @objc private func tick() {
-        guard isPlaying else { return }
-        guard let levels = AudioLevels.shared.live() else {
-            if live {
-                live = false
-                startFakeAnimation()
-            }
-            return
-        }
-        if !live {
-            live = true
-            for bar in bars { bar.removeAnimation(forKey: "bounce") }
-        }
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(0.07)
-        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
-        for (bar, level) in zip(bars, levels) {
-            bar.transform = CATransform3DMakeScale(1, CGFloat(0.22 + 0.78 * level), 1)
-        }
-        CATransaction.commit()
-    }
 
     private func startFakeAnimation() {
         CATransaction.begin()

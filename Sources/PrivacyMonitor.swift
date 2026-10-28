@@ -78,8 +78,8 @@ final class PrivacyMonitor: ObservableObject {
     }
 
     private func updateMic(announce: Bool) {
-        // 浮屿自己为了让音柱跟着歌跳也在录入系统声音，不能算进去，否则一放歌就亮橙点，
-        // 还会盖住真正在录音的应用
+        // 浮屿自己不算：现在它不录任何声音，留着这道过滤是保险
+        // （以前读系统声音做音柱时，系统会把浮屿算作在录入，一放歌就亮橙点）
         let me = ProcessInfo.processInfo.processIdentifier
         let recording = processes.filter {
             Self.uint32(of: $0, &Self.runningInputAddress) != 0 && Self.pid(of: $0) != me
