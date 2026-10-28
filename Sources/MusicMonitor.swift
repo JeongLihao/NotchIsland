@@ -64,7 +64,7 @@ final class MusicMonitor: ObservableObject {
         guard let track, !track.isPlaying else {
             pauseTimer?.cancel()
             pauseTimer = nil
-            if pauseExpired { pauseExpired = false }
+            if pauseExpired { withAnimation(NotchModel.openSpring) { pauseExpired = false } }
             return
         }
         // 已经在数了（同一首歌一直暂停着）就不重置
@@ -73,7 +73,7 @@ final class MusicMonitor: ObservableObject {
         if pauseExpired { pauseExpired = false }
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
-                withAnimation(NotchModel.closeSpring) { self?.pauseExpired = true }
+                withAnimation(NotchModel.closeSpring.delay(0.1)) { self?.pauseExpired = true }
             }
         }
         pauseTimer = work
@@ -137,8 +137,13 @@ final class MusicMonitor: ObservableObject {
 
     private func apply(_ object: [String: Any]) {
         guard let title = object["title"] as? String, !title.isEmpty else {
-            if track != nil { track = nil }
-            if artwork != nil { artwork = nil }
+            // 歌曲 / 视频关掉了：封面和音柱先淡出（过渡写在 CollapsedView 里），岛稍后再收窄
+            if track != nil || artwork != nil {
+                withAnimation(NotchModel.closeSpring.delay(0.1)) {
+                    track = nil
+                    artwork = nil
+                }
+            }
             artworkKey = nil
             return
         }
@@ -160,6 +165,9 @@ final class MusicMonitor: ObservableObject {
            old.duration == new.duration,
            abs(position(at: new.fetchedAt) - new.position) < 1.5 {
             // 没变化，不刷新
+        } else if track == nil {
+            // 从没有到有：岛先变宽，封面和音柱随后弹出来
+            withAnimation(NotchModel.openSpring) { track = new }
         } else {
             track = new
         }

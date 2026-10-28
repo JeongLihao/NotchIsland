@@ -172,6 +172,27 @@ extension AnyTransition {
     static var blurScale: AnyTransition {
         .modifier(active: BlurScale(progress: 0), identity: BlurScale(progress: 1))
     }
+
+    /// 收起状态里的小元素（封面、音柱）：出现时等岛变宽后带回弹「蹦」出来，
+    /// 消失时先缩小模糊淡出，岛随后再收窄
+    static var popInOut: AnyTransition {
+        let pop = AnyTransition.modifier(active: Pop(progress: 0), identity: Pop(progress: 1))
+        return .asymmetric(
+            insertion: pop.animation(.spring(response: 0.35, dampingFraction: 0.62).delay(0.16)),
+            removal: pop.animation(.easeIn(duration: 0.13))
+        )
+    }
+}
+
+private struct Pop: ViewModifier {
+    let progress: Double
+
+    func body(content: Content) -> some View {
+        content
+            .scaleEffect(0.35 + 0.65 * progress)
+            .blur(radius: (1 - progress) * 3)
+            .opacity(progress)
+    }
 }
 
 // MARK: - 收起
@@ -190,6 +211,7 @@ struct CollapsedView: View {
         HStack(spacing: 5) {
             if playing {
                 ArtworkView(image: music.artwork, size: 14, radius: 4)
+                    .transition(.popInOut)
             } else if !shelf.items.isEmpty {
                 HStack(spacing: 2) {
                     Image(systemName: "tray.full.fill").font(.system(size: 8.5))
@@ -201,6 +223,7 @@ struct CollapsedView: View {
             if playing {
                 AudioBars(tint: music.artworkTint, isPlaying: music.track?.isPlaying == true)
                     .frame(width: 14, height: 9)
+                    .transition(.popInOut)
             }
             if privacy.micActive || privacy.cameraActive || messages.unread > 0 {
                 HStack(spacing: 3) {
