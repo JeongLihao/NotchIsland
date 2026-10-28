@@ -36,6 +36,8 @@ final class NotchModel: ObservableObject {
         var tint: Color? = nil
         /// 消息提醒用应用图标
         var icon: NSImage? = nil
+        /// 消息提醒对应的消息，点提示时跳过去
+        var message: MessageMonitor.Message? = nil
     }
 
     @Published private(set) var isExpanded = false
@@ -81,7 +83,11 @@ final class NotchModel: ObservableObject {
             self?.messages.attach()
         }
         messages.onMessage = { [weak self] message in
-            self?.showNotice(Notice(text: message.summary, icon: message.icon ?? NSImage(systemSymbolName: "bell.fill", accessibilityDescription: nil)), duration: 5)
+            self?.showNotice(Notice(
+                text: message.summary,
+                icon: message.icon ?? NSImage(systemSymbolName: "bell.fill", accessibilityDescription: nil),
+                message: message
+            ), duration: 5)
         }
         levels.onRouteChange = { [weak self] symbol, name in
             self?.showNotice(Notice(symbol: symbol, text: name))
@@ -177,6 +183,17 @@ final class NotchModel: ObservableObject {
             }
         }
         scheduleHide(after: 1.6)
+    }
+
+    /// 点刘海：正在显示消息提示时跳到那条消息，跳不过去再展开；其余情况直接展开
+    func tap() {
+        guard let message = notice?.message else { return setExpanded(true) }
+        messages.markRead()
+        hudHide?.cancel()
+        withAnimation(Self.closeSpring.delay(0.07)) { notice = nil }
+        messages.jump(to: message) { [weak self] in
+            self?.setExpanded(true)
+        }
     }
 
     private func showNotice(_ value: Notice, duration: Double = 1.8) {

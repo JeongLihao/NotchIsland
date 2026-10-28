@@ -58,7 +58,7 @@ struct NotchRootView: View {
             .opacity(model.isPresented ? 1 : 0)
             .contentShape(shape)
             .onTapGesture {
-                if !expanded { model.setExpanded(true) }
+                if !expanded { model.tap() }
             }
             .contextMenu { menu }
             .onDrop(of: [.fileURL], isTargeted: Binding(
@@ -499,7 +499,7 @@ struct MessagesView: View {
     var body: some View {
         ZStack {
             if let message = messages.messages.first {
-                Button { messages.open(message) } label: {
+                Button { messages.jump(to: message) {} } label: {
                     HStack(spacing: 6) {
                         Group {
                             if let icon = message.icon {

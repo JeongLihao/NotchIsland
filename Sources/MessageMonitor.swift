@@ -15,6 +15,10 @@ final class MessageMonitor: ObservableObject {
         let title: String
         let body: String
         let date: Date
+        /// 系统横幅本身：还在屏幕上时「点」它，能直接打开具体的聊天
+        let banner: AXUIElement?
+
+        static func == (a: Message, b: Message) -> Bool { a.id == b.id }
 
         /// 一行摘要：「张三：晚上吃什么」
         var summary: String {
@@ -61,8 +65,22 @@ final class MessageMonitor: ObservableObject {
         }
     }
 
-    func open(_ message: Message) {
-        if let url = message.appURL { NSWorkspace.shared.openApplication(at: url, configuration: .init()) }
+    /// 跳到消息对应的地方，依次尝试：
+    /// 1. 点系统横幅（和用户亲手点横幅一样，会打开具体的聊天 / 邮件）；
+    /// 2. 横幅已经消失了，就打开对应的应用；
+    /// 3. 都不行（找不到应用、打开失败）就调用 fallback。
+    func jump(to message: Message, fallback: @escaping () -> Void) {
+        // 横幅消失后，旧的元素「点」了也会回报成功但什么都不发生，所以先确认它还在屏幕上
+        if let banner = message.banner,
+           banners().contains(where: { $0.id == message.id }),
+           AXUIElementPerformAction(banner, kAXPressAction as CFString) == .success {
+            return
+        }
+        guard let url = message.appURL else { return fallback() }
+        NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, error in
+            guard error != nil else { return }
+            DispatchQueue.main.async { fallback() }
+        }
     }
 
     // MARK: 监听横幅
@@ -169,17 +187,39 @@ final class MessageMonitor: ObservableObject {
             app = description.components(separatedBy: " ").first ?? ""
         }
         let running = NSWorkspace.shared.runningApplications.first { $0.localizedName == app }
+        // 应用没在运行时按名字找安装位置（「脚本编辑器」这类系统应用也能找到）
+        let appURL = running?.bundleURL ?? installedApp(named: app)
         // 有副标题时（聊天软件常把发送人放这里）拼到标题后面
         let fullTitle = subtitle.isEmpty ? title : (title.isEmpty ? subtitle : "\(title) · \(subtitle)")
         return Message(
             id: banner.id,
             app: app,
-            appURL: running?.bundleURL,
-            icon: running?.icon,
+            appURL: appURL,
+            icon: running?.icon ?? appURL.map { NSWorkspace.shared.icon(forFile: $0.path) },
             title: fullTitle,
             body: body,
-            date: Date()
+            date: Date(),
+            banner: banner.element
         )
+    }
+
+    /// 按显示名（会是中文，如「脚本编辑器」）找已安装的应用；只在应用没运行时用，结果缓存
+    private static var installed: [String: URL]?
+    private static func installedApp(named name: String) -> URL? {
+        if installed == nil {
+            var map: [String: URL] = [:]
+            let fm = FileManager.default
+            for dir in ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"] {
+                for item in (try? fm.contentsOfDirectory(atPath: dir)) ?? [] where item.hasSuffix(".app") {
+                    let path = dir + "/" + item
+                    let url = URL(fileURLWithPath: path)
+                    map[fm.displayName(atPath: path).replacingOccurrences(of: ".app", with: "")] = url
+                    map[String(item.dropLast(4))] = url
+                }
+            }
+            installed = map
+        }
+        return installed?[name]
     }
 
     private static func attribute(_ element: AXUIElement, _ name: String) -> String? {
@@ -194,3 +234,4 @@ final class MessageMonitor: ObservableObject {
         return value as? [AXUIElement] ?? []
     }
 }
+
