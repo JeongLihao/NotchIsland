@@ -1,4 +1,4 @@
-# 刘海岛（NotchIsland）
+# 浮屿（NotchIsland）
 
 给没有刘海的 MacBook 用的「灵动岛」，自用。平时是屏幕顶部中间的一颗小黑胶囊，点开是液态玻璃面板。
 
@@ -18,11 +18,11 @@
 需要 macOS 26（液态玻璃）和钥匙串里的「Apple Development」证书（保证重建后权限不丢）。
 
 ```bash
-./build.sh            # 只编译，生成 build/刘海岛.app
+./build.sh            # 只编译，生成 build/浮屿.app
 ./build.sh --install  # 编译后装到 /Applications 并重启
 ```
 
-首次运行需要在「系统设置 → 隐私与安全性 → 辅助功能」里允许刘海岛（媒体键、消息提醒要用）。
+首次运行需要在「系统设置 → 隐私与安全性 → 辅助功能」里允许浮屿（媒体键、消息提醒要用）。
 
 ## 结构
 - `Sources/App.swift`：入口、状态模型、窗口和鼠标处理

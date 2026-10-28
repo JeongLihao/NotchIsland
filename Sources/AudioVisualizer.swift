@@ -156,7 +156,7 @@ final class AudioVisualizer: @unchecked Sendable {
 
     private func start() {
         guard #available(macOS 14.2, *) else { return }
-        // 听所有进程的声音（刘海岛自己不出声，不用排除）
+        // 听所有进程的声音（浮屿自己不出声，不用排除）
         let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [])
         description.uuid = UUID()
         description.isPrivate = true
@@ -165,7 +165,7 @@ final class AudioVisualizer: @unchecked Sendable {
 
         guard let output = Self.defaultOutputUID() else { return cleanup() }
         let settings: [String: Any] = [
-            kAudioAggregateDeviceNameKey: "刘海岛音柱",
+            kAudioAggregateDeviceNameKey: "浮屿音柱",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
             kAudioAggregateDeviceMainSubDeviceKey: output,
             kAudioAggregateDeviceIsPrivateKey: true,

@@ -1,11 +1,11 @@
 #!/bin/bash
-# 编译并打包成 build/刘海岛.app
+# 编译并打包成 build/浮屿.app
 set -euo pipefail
 cd "$(dirname "$0")"
 
 swift build -c release
 
-APP="build/刘海岛.app"
+APP="build/浮屿.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/NotchIsland "$APP/Contents/MacOS/"
@@ -19,11 +19,11 @@ codesign --force --sign "Apple Development" "$APP"
 
 echo "已生成 $APP"
 
-# ./build.sh --install：装到「应用程序」并重启刘海岛
+# ./build.sh --install：装到「应用程序」并重启浮屿
 if [[ "${1:-}" == "--install" ]]; then
     pkill -x NotchIsland || true
-    rm -rf "/Applications/刘海岛.app"
+    rm -rf "/Applications/浮屿.app"
     cp -R "$APP" /Applications/
-    open "/Applications/刘海岛.app"
+    open "/Applications/浮屿.app"
     echo "已安装到 /Applications 并重新启动"
 fi

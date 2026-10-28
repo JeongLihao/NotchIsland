@@ -3,7 +3,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// 文件暂存区：把文件拖到刘海上先放着，要用时再从刘海里拖出去。
-/// 只记住文件的位置（不复制文件），退出刘海岛后清空。
+/// 只记住文件的位置（不复制文件），退出浮屿后清空。
 @MainActor
 final class ShelfStore: ObservableObject {
     struct Item: Identifiable, Equatable {

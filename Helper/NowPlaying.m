@@ -51,7 +51,7 @@ static void scheduleRefresh(void) {
 }
 
 // 只在播放内容变化时输出（MediaRemote 的变化通知），不再每秒轮询。
-// 进度由刘海岛按时间自己推算；暂停、拖动、换歌都会触发通知。
+// 进度由浮屿按时间自己推算；暂停、拖动、换歌都会触发通知。
 void np_stream(void *unused1, void *unused2) {
     getInfo = (GetInfoFn)dlsym(framework(), "MRMediaRemoteGetNowPlayingInfo");
     getIsPlaying = (GetIsPlayingFn)dlsym(framework(), "MRMediaRemoteGetNowPlayingApplicationIsPlaying");
@@ -74,7 +74,7 @@ void np_stream(void *unused1, void *unused2) {
         }];
     }
 
-    // 刘海岛退出时跟着退出（不再每秒写输出，靠 SIGPIPE 发现不了）
+    // 浮屿退出时跟着退出（不再每秒写输出，靠 SIGPIPE 发现不了）
     static dispatch_source_t parentWatch;
     parentWatch = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, getppid(), DISPATCH_PROC_EXIT, workQueue);
     dispatch_source_set_event_handler(parentWatch, ^{ exit(0); });

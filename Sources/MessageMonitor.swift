@@ -91,7 +91,7 @@ final class MessageMonitor: ObservableObject {
         }
         observer = nil
         guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).first else {
-            // 还没授权辅助功能或进程不在：授权后会随着通知中心重启 / 刘海岛重启生效
+            // 还没授权辅助功能或进程不在：授权后会随着通知中心重启 / 浮屿重启生效
             return
         }
         let callback: AXObserverCallback = { _, _, _, refcon in

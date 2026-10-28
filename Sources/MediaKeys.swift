@@ -74,7 +74,7 @@ final class MediaKeys {
         if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
     }
 
-    /// 返回 true 表示这个按键由刘海岛处理了，不再交给系统
+    /// 返回 true 表示这个按键由浮屿处理了，不再交给系统
     private func handle(_ cgEvent: CGEvent) -> Bool {
         guard let event = NSEvent(cgEvent: cgEvent), event.subtype.rawValue == 8 else { return false }
         let data = event.data1

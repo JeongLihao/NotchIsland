@@ -145,7 +145,7 @@ struct NotchRootView: View {
             }
         ))
         Divider()
-        Button("退出刘海岛") { NSApp.terminate(nil) }
+        Button("退出浮屿") { NSApp.terminate(nil) }
     }
 }
 
@@ -216,7 +216,7 @@ struct CollapsedView: View {
 
 /// 跳动的音柱，颜色取封面主色（像 iPhone 灵动岛）。
 /// 能拿到系统声音时跟着真实的低音 → 高音跳；拿不到（没授权、没声音）就用循环的假动画。
-/// 都用 Core Animation 做，刘海岛自己不用每帧重画 SwiftUI。
+/// 都用 Core Animation 做，浮屿自己不用每帧重画 SwiftUI。
 struct AudioBars: NSViewRepresentable {
     var tint: NSColor?
 
