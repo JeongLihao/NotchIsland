@@ -144,6 +144,10 @@ struct NotchRootView: View {
                 if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
             }
         ))
+        Toggle("截图和下载自动暂存", isOn: Binding(
+            get: { model.autoShelf },
+            set: { model.autoShelf = $0 }
+        ))
         Divider()
         Button("退出浮屿") { NSApp.terminate(nil) }
     }

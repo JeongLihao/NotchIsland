@@ -61,6 +61,11 @@ final class NotchModel: ObservableObject {
     let shelf = ShelfStore()
     let messages = MessageMonitor()
     let buddy = BuddyStore()
+    private let arrivals = ArrivalWatcher()
+    /// 截图和下载自动放进暂存区
+    @Published var autoShelf = UserDefaults.standard.object(forKey: "autoShelf") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autoShelf, forKey: "autoShelf") }
+    }
     private var hudHide: DispatchWorkItem?
 
     /// 展开时带一点回弹，收起时干脆利落
@@ -89,6 +94,16 @@ final class NotchModel: ObservableObject {
                 icon: message.icon ?? NSImage(systemSymbolName: "bell.fill", accessibilityDescription: nil),
                 message: message
             ), duration: 5)
+        }
+        // 刚截的图、刚下载完的文件进暂存区，弹一下缩略图；点提示展开就能看到暂存区
+        arrivals.onArrival = { [weak self] url, kind in
+            guard let self, self.autoShelf else { return }
+            self.shelf.add([url])
+            let name = FileManager.default.displayName(atPath: url.path)
+            self.showNotice(Notice(
+                text: kind == .screenshot ? "截图已放进暂存区" : "下载好了：\(name)",
+                icon: ArrivalWatcher.thumbnail(for: url)
+            ), duration: 4)
         }
         levels.onRouteChange = { [weak self] symbol, name in
             self?.showNotice(Notice(symbol: symbol, text: name))
