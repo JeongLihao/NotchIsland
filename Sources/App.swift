@@ -1,0 +1,404 @@
+import AppKit
+import SwiftUI
+
+@main
+@MainActor
+struct NotchIslandApp {
+    static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var controller: NotchController?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        controller = NotchController()
+    }
+}
+
+/// 状态：收起 / 音量亮度提示 / 展开
+@MainActor
+final class NotchModel: ObservableObject {
+    enum HUDKind { case volume, brightness }
+
+    /// 一闪而过的文字提示：输入法、大写锁定、输出设备、麦克风 / 摄像头
+    struct Notice: Equatable {
+        var symbol: String? = nil
+        /// 用一个字代替图标（输入法的「中」「A」）
+        var badge: String? = nil
+        var text: String
+        var tint: Color? = nil
+        /// 消息提醒用应用图标
+        var icon: NSImage? = nil
+    }
+
+    @Published private(set) var isExpanded = false
+    @Published private(set) var isHovering = false
+    /// 刘海是否「在场」：从全屏回来或刚启动时，先缩在屏幕顶边里，再弹出来
+    @Published private(set) var isPresented = false
+    @Published private(set) var hud: HUDKind?
+    @Published private(set) var hudLevel: Float = 0
+    @Published private(set) var hudMuted = false
+    @Published private(set) var notice: Notice?
+    /// 正有文件拖到刘海上方
+    @Published private(set) var dropTargeted = false
+    @Published var barHeight: CGFloat = 24
+
+    let music = MusicMonitor()
+    let system = SystemMonitor()
+    private let levels = LevelMonitor()
+    private let mediaKeys = MediaKeys()
+    private let input = InputMonitor()
+    let privacy = PrivacyMonitor()
+    let shelf = ShelfStore()
+    let messages = MessageMonitor()
+    private var hudHide: DispatchWorkItem?
+
+    /// 展开时带一点回弹，收起时干脆利落
+    static let openSpring = Animation.spring(response: 0.48, dampingFraction: 0.72)
+    static let closeSpring = Animation.spring(response: 0.36, dampingFraction: 0.9)
+    static let hoverSpring = Animation.spring(response: 0.3, dampingFraction: 0.65)
+
+    /// 展开状态变化时通知窗口（展开时要成为活动窗口，玻璃才是完整效果）
+    var onExpandedChange: ((Bool) -> Void)?
+
+    init() {
+        levels.onChange = { [weak self] kind, level, muted in
+            self?.showHUD(kind, level: level, muted: muted)
+        }
+        mediaKeys.onChange = { [weak self] kind, level, muted in
+            self?.showHUD(kind, level: level, muted: muted)
+        }
+        mediaKeys.onActive = { [weak self] in
+            self?.levels.pollsBrightness = false
+            // 辅助功能刚授权时，消息监听也要重新挂一次
+            self?.messages.attach()
+        }
+        messages.onMessage = { [weak self] message in
+            self?.showNotice(Notice(text: message.summary, icon: message.icon ?? NSImage(systemSymbolName: "bell.fill", accessibilityDescription: nil)), duration: 5)
+        }
+        levels.onRouteChange = { [weak self] symbol, name in
+            self?.showNotice(Notice(symbol: symbol, text: name))
+        }
+        input.onNotice = { [weak self] notice in
+            self?.showNotice(notice)
+        }
+        privacy.onStart = { [weak self] camera, app in
+            let what = camera ? "摄像头" : "麦克风"
+            self?.showNotice(Notice(
+                symbol: camera ? "video.fill" : "mic.fill",
+                text: app.map { "\($0) 正在用\(what)" } ?? "\(what)已打开",
+                tint: camera ? .green : .orange
+            ))
+        }
+    }
+
+    /// 平时是一颗比菜单栏矮的小黑胶囊；有东西在放时稍微变宽，放封面和音柱；鼠标放上去微微鼓起
+    var collapsedSize: CGSize {
+        let playing = music.track?.isPlaying == true
+        // 在放歌时右边已经有音柱了，亮麦克风 / 摄像头小点要再让出一点位置
+        let dots = playing && (privacy.micActive || privacy.cameraActive || messages.unread > 0) ? 12.0 : 0
+        let base = CGSize(width: (playing ? 150 : 110) + dots, height: pillHeight)
+        return isHovering ? CGSize(width: base.width + 10, height: base.height + 3) : base
+    }
+    var hudSize: CGSize { CGSize(width: 200, height: pillHeight) }
+    /// 暂存区有文件，或正拖着文件过来时，展开后多一行暂存区
+    var showsShelf: Bool { dropTargeted || !shelf.items.isEmpty }
+    var showsMessages: Bool { !messages.messages.isEmpty }
+    var expandedSize: CGSize {
+        CGSize(width: 380, height: 112 + (showsShelf ? 60 : 0) + (showsMessages ? 30 : 0))
+    }
+    /// 消息提醒要放图标和一行字，比别的提示宽一些
+    /// 消息提示同时变高（比菜单栏略高一点），像灵动岛来消息时整体「鼓」起来，而不是被拉成一条扁线
+    var noticeSize: CGSize {
+        notice?.icon != nil
+            ? CGSize(width: 290, height: pillHeight + 12)
+            : CGSize(width: 200, height: pillHeight)
+    }
+    private var pillHeight: CGFloat { max(18, barHeight - 8) }
+
+    var currentSize: CGSize {
+        if !isPresented { return CGSize(width: collapsedSize.width * 0.5, height: 0) }
+        if isExpanded { return expandedSize }
+        if hud != nil { return hudSize }
+        if notice != nil { return noticeSize }
+        return collapsedSize
+    }
+
+    func setExpanded(_ value: Bool) {
+        guard value != isExpanded else { return }
+        system.setActive(value)
+        if value { messages.markRead() }
+        if value { isHovering = false }
+        // 收起时让内容先淡出（0.1 秒），岛稍后再缩
+        withAnimation(value ? Self.openSpring : Self.closeSpring.delay(0.07)) { isExpanded = value }
+        onExpandedChange?(value)
+    }
+
+    /// 出场：从顶边「垂」下来并带一点回弹；退场不需要动画（窗口已经在别的空间里）
+    func setPresented(_ value: Bool) {
+        guard value != isPresented else { return }
+        if value {
+            withAnimation(.spring(response: 0.55, dampingFraction: 0.68)) { isPresented = true }
+        } else {
+            isPresented = false
+        }
+    }
+
+    func setHovering(_ value: Bool) {
+        guard value != isHovering, !isExpanded else { return }
+        withAnimation(Self.hoverSpring) { isHovering = value }
+        // 鼠标停在消息上时先不收，移开 1.5 秒后再收
+        if notice?.icon != nil {
+            if value { hudHide?.cancel() } else { scheduleHide(after: 1.5) }
+        }
+    }
+
+    /// 拖着文件经过刘海时自动展开，露出暂存区
+    func setDropTargeted(_ value: Bool) {
+        guard value != dropTargeted else { return }
+        withAnimation(Self.openSpring) { dropTargeted = value }
+        if value { setExpanded(true) }
+    }
+
+    private func showHUD(_ kind: HUDKind, level: Float, muted: Bool) {
+        hudLevel = level
+        hudMuted = muted
+        if hud != kind || notice != nil {
+            withAnimation(Self.openSpring) {
+                hud = kind
+                notice = nil
+            }
+        }
+        scheduleHide(after: 1.6)
+    }
+
+    private func showNotice(_ value: Notice, duration: Double = 1.8) {
+        if notice != value || hud != nil {
+            // 消息提示要拉得更宽，用稍软一点的弹簧，看起来是「舒展」开而不是「弹」开
+            withAnimation(value.icon != nil ? .spring(response: 0.5, dampingFraction: 0.76) : Self.openSpring) {
+                hud = nil
+                notice = value
+            }
+        }
+        scheduleHide(after: duration)
+    }
+
+    private func scheduleHide(after seconds: Double) {
+        hudHide?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                withAnimation(Self.closeSpring.delay(0.07)) {
+                    self?.hud = nil
+                    self?.notice = nil
+                }
+            }
+        }
+        hudHide = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
+    }
+}
+
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+/// 能成为活动窗口（不会把整个应用切到前台），按 Esc 收起
+final class NotchPanel: NSPanel {
+    var onCancel: (() -> Void)?
+    override var canBecomeKey: Bool { true }
+    override func cancelOperation(_ sender: Any?) { onCancel?() }
+}
+
+/// 管理贴在屏幕顶部中间的透明窗口：点击展开，点外面或按 Esc 收起
+@MainActor
+final class NotchController {
+    private let model = NotchModel()
+    private let panel: NotchPanel
+    private var monitors: [Any] = []
+    private var leaveTimer: Timer?
+
+    private static let canvas = NSSize(width: 680, height: 240)
+
+    init() {
+        panel = NotchPanel(
+            contentRect: NSRect(origin: .zero, size: Self.canvas),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+        // 不加 .fullScreenAuxiliary：全屏应用的空间里不显示，免得挡住内容
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle]
+        panel.isMovable = false
+        panel.ignoresMouseEvents = true
+        panel.acceptsMouseMovedEvents = true
+        panel.onCancel = { [weak self] in self?.model.setExpanded(false) }
+
+        let host = FirstMouseHostingView(rootView: NotchRootView(
+            model: model, music: model.music, system: model.system, privacy: model.privacy, shelf: model.shelf, messages: model.messages
+        ))
+        host.sizingOptions = []
+        panel.contentView = host
+
+        // 收起时不用处理：通常是点了别处，那个窗口自然会成为活动窗口
+        model.onExpandedChange = { [weak self] expanded in
+            if expanded { self?.panel.makeKey() }
+            self?.trackMouse()
+        }
+
+        reposition()
+        present()
+
+        // 下面全部是事件驱动：没有定时轮询，空闲时不占 CPU
+
+        // 点到别的应用（或桌面、菜单栏）就收起
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.setExpanded(false) }
+        }) { monitors.append(m) }
+
+        // 鼠标动了才检查悬停 / 移开：在别的应用上方走全局监听，在刘海上方走本地监听
+        if let m = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.trackMouse() }
+        }) { monitors.append(m) }
+        if let m = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: { [weak self] event in
+            MainActor.assumeIsolated { self?.trackMouse() }
+            return event
+        }) { monitors.append(m) }
+
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.reposition()
+                self?.scheduleVisibilityCheck()
+            }
+        }
+        // 进出全屏都会切换空间，只在这时检查
+        for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didActivateApplicationNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.scheduleVisibilityCheck() }
+            }
+        }
+    }
+
+    /// 立刻查一次；切换空间的动画还没走完时窗口列表可能没更新，0.7 秒后再查一次
+    private func scheduleVisibilityCheck() {
+        updateVisibility()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+            MainActor.assumeIsolated { self?.updateVisibility() }
+        }
+    }
+
+    /// 有别的应用全屏时把刘海收走
+    private func updateVisibility() {
+        guard let screen else { return }
+        let hide = Self.hasFullscreenWindow(on: screen)
+        if hide, panel.isVisible {
+            model.setExpanded(false)
+            model.setPresented(false)
+            panel.orderOut(nil)
+        } else if !hide, !panel.isVisible {
+            present()
+        }
+    }
+
+    /// 窗口先以「缩在顶边」的状态出现，等切换空间的动画差不多结束再弹出来
+    private func present() {
+        model.setPresented(false)
+        panel.orderFrontRegardless()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.panel.isVisible else { return }
+                self.model.setPresented(true)
+            }
+        }
+    }
+
+    /// 两种情况都算全屏：
+    /// 1. 有普通窗口和整块屏幕一样大；
+    /// 2. 菜单栏窗口不在屏幕上（全屏空间里菜单栏是收起的），前提是用户没设置「自动隐藏菜单栏」。
+    private static func hasFullscreenWindow(on screen: NSScreen) -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return false }
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        // 第一块屏幕在 CG 坐标里原点就是 (0, 0)
+        let target = CGRect(origin: .zero, size: screen.frame.size)
+        var menuBarShown = false
+        for window in windows {
+            guard (window[kCGWindowOwnerPID as String] as? pid_t) != myPID,
+                  let layer = window[kCGWindowLayer as String] as? Int,
+                  let dict = window[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: dict as CFDictionary) else { continue }
+            if layer == 0, bounds == target { return true }
+            if layer == Int(CGWindowLevelForKey(.mainMenuWindow)), bounds.minY == 0, bounds.width == target.width {
+                menuBarShown = true
+            }
+        }
+        let autoHidesMenuBar = UserDefaults.standard.bool(forKey: "_HIHideMenuBar")
+        return !menuBarShown && !autoHidesMenuBar
+    }
+
+    /// 第一块屏幕就是带菜单栏的那块
+    private var screen: NSScreen? { NSScreen.screens.first }
+
+    private func reposition() {
+        guard let screen else { return }
+        let frame = screen.frame
+        model.barHeight = max(NSStatusBar.system.thickness, frame.maxY - screen.visibleFrame.maxY)
+        let size = Self.canvas
+        panel.setFrame(
+            NSRect(x: frame.midX - size.width / 2, y: frame.maxY - size.height, width: size.width, height: size.height),
+            display: true
+        )
+    }
+
+    /// 鼠标是否在刘海范围内；展开时留一圈余量，鼠标稍微出界不算离开
+    private func mouseIsInside() -> Bool {
+        guard let screen, panel.isVisible, panel.isOnActiveSpace else { return false }
+        let size = model.currentSize
+        let rect = NSRect(
+            x: screen.frame.midX - size.width / 2,
+            y: screen.frame.maxY - size.height,
+            width: size.width,
+            height: size.height + 2
+        )
+        // 拖着文件时范围放宽一点，好瞄准
+        let margin: CGFloat = model.isExpanded ? -16 : (Self.mouseIsDown ? -12 : -4)
+        return rect.insetBy(dx: margin, dy: margin).contains(NSEvent.mouseLocation)
+    }
+
+    private static var mouseIsDown: Bool { NSEvent.pressedMouseButtons & 1 != 0 }
+
+    /// 鼠标移动时调用：悬停效果、「哪块区域接收点击」，以及移开后收起
+    private func trackMouse() {
+        let inside = mouseIsInside()
+        model.setHovering(inside)
+        panel.ignoresMouseEvents = !(inside || model.isExpanded)
+
+        // 按着鼠标（正在把文件拖进 / 拖出暂存区）时不收起，松开后再动鼠标才收
+        guard model.isExpanded, !inside, !Self.mouseIsDown else {
+            leaveTimer?.invalidate()
+            leaveTimer = nil
+            return
+        }
+        // 移开后停 0.25 秒再收起，避免手抖误收；到时鼠标回来了就不收
+        guard leaveTimer == nil else { return }
+        leaveTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.leaveTimer = nil
+                if !self.mouseIsInside(), !Self.mouseIsDown { self.model.setExpanded(false) }
+            }
+        }
+    }
+}
