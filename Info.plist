@@ -26,5 +26,7 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>让刘海里的音柱跟着正在播放的声音跳动。只计算音量高低，不会录下或保存任何声音。</string>
 </dict>
 </plist>

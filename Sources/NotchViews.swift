@@ -198,7 +198,7 @@ struct CollapsedView: View {
             }
             Spacer(minLength: 0)
             if playing {
-                AudioBars().frame(width: 14, height: 9)
+                AudioBars(tint: music.artworkTint).frame(width: 14, height: 9)
             }
             if privacy.micActive || privacy.cameraActive || messages.unread > 0 {
                 HStack(spacing: 3) {
@@ -214,22 +214,79 @@ struct CollapsedView: View {
     }
 }
 
-/// 跳动的音柱。用 Core Animation 做：动画交给系统的渲染进程，刘海岛自己不用每帧重画
+/// 跳动的音柱，颜色取封面主色（像 iPhone 灵动岛）。
+/// 能拿到系统声音时跟着真实的低音 → 高音跳；拿不到（没授权、没声音）就用循环的假动画。
+/// 都用 Core Animation 做，刘海岛自己不用每帧重画 SwiftUI。
 struct AudioBars: NSViewRepresentable {
+    var tint: NSColor?
+
     func makeNSView(context: Context) -> AudioBarsView { AudioBarsView() }
-    func updateNSView(_ view: AudioBarsView, context: Context) {}
+    func updateNSView(_ view: AudioBarsView, context: Context) { view.tint = tint ?? .white }
 }
 
 final class AudioBarsView: NSView {
     private let bars: [CALayer] = (0..<4).map { _ in CALayer() }
+    private var link: CADisplayLink?
+    private var live = false
+
+    var tint: NSColor = .white {
+        didSet {
+            guard tint != oldValue else { return }
+            for bar in bars { bar.backgroundColor = tint.withAlphaComponent(0.92).cgColor }
+        }
+    }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        for (i, bar) in bars.enumerated() {
-            bar.backgroundColor = NSColor.white.withAlphaComponent(0.85).cgColor
+        for bar in bars {
+            bar.backgroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
             bar.cornerRadius = 1
             layer?.addSublayer(bar)
+        }
+        startFakeAnimation()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// 只在音柱显示在屏幕上时每秒取 30 次电平
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        link?.invalidate()
+        link = nil
+        guard window != nil else { return }
+        let link = displayLink(target: self, selector: #selector(tick))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+    }
+
+    @objc private func tick() {
+        guard let levels = AudioLevels.shared.live() else {
+            if live {
+                live = false
+                startFakeAnimation()
+            }
+            return
+        }
+        if !live {
+            live = true
+            for bar in bars { bar.removeAnimation(forKey: "bounce") }
+        }
+        CATransaction.begin()
+        CATransaction.setAnimationDuration(0.07)
+        CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        for (bar, level) in zip(bars, levels) {
+            bar.transform = CATransform3DMakeScale(1, CGFloat(0.22 + 0.78 * level), 1)
+        }
+        CATransaction.commit()
+    }
+
+    private func startFakeAnimation() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for (i, bar) in bars.enumerated() {
+            bar.transform = CATransform3DIdentity
             // 每根柱子节奏不同，看起来像随机跳动
             let animation = CABasicAnimation(keyPath: "transform.scale.y")
             animation.fromValue = 0.3
@@ -241,9 +298,8 @@ final class AudioBarsView: NSView {
             animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
             bar.add(animation, forKey: "bounce")
         }
+        CATransaction.commit()
     }
-
-    required init?(coder: NSCoder) { fatalError() }
 
     override func layout() {
         super.layout()

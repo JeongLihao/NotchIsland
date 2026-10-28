@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 
 @main
@@ -60,6 +61,8 @@ final class NotchModel: ObservableObject {
     let privacy = PrivacyMonitor()
     let shelf = ShelfStore()
     let messages = MessageMonitor()
+    private let visualizer = AudioVisualizer()
+    private var subscriptions: [AnyCancellable] = []
     private var hudHide: DispatchWorkItem?
 
     /// 展开时带一点回弹，收起时干脆利落
@@ -89,7 +92,14 @@ final class NotchModel: ObservableObject {
                 message: message
             ), duration: 5)
         }
+        // 音柱跟着真实声音跳：只在有东西在放、刘海看得见时听系统声音
+        Publishers.CombineLatest(music.$track.map { $0?.isPlaying == true }, $isPresented)
+            .map { $0 && $1 }
+            .removeDuplicates()
+            .sink { [weak self] active in self?.visualizer.setActive(active) }
+            .store(in: &subscriptions)
         levels.onRouteChange = { [weak self] symbol, name in
+            self?.visualizer.restart()
             self?.showNotice(Notice(symbol: symbol, text: name))
         }
         input.onNotice = { [weak self] notice in

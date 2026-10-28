@@ -33,7 +33,11 @@ enum PlayerCommand: Int {
 @MainActor
 final class MusicMonitor: ObservableObject {
     @Published private(set) var track: Track?
-    @Published private(set) var artwork: NSImage?
+    @Published private(set) var artwork: NSImage? {
+        didSet { artworkTint = artwork.flatMap(Self.tint(of:)) }
+    }
+    /// 封面的主色，给音柱上色（像 iPhone 灵动岛）
+    @Published private(set) var artworkTint: NSColor?
 
     private var artworkKey: String?
     private var process: Process?
@@ -138,6 +142,36 @@ final class MusicMonitor: ObservableObject {
             // 换歌了但新封面还没到
             artwork = nil
         }
+    }
+
+    /// 封面缩到 8×8 取平均色，再提亮、加一点饱和度，保证在黑色刘海上看得清
+    private static func tint(of image: NSImage) -> NSColor? {
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil, pixelsWide: 8, pixelsHigh: 8, bitsPerSample: 8, samplesPerPixel: 4,
+            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+        ) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        image.draw(in: NSRect(x: 0, y: 0, width: 8, height: 8))
+        NSGraphicsContext.restoreGraphicsState()
+        // 按饱和度加权，让鲜艳的颜色比灰白背景更有分量
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, weight: CGFloat = 0
+        for x in 0..<8 {
+            for y in 0..<8 {
+                guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
+                let w = 0.15 + c.saturationComponent
+                r += c.redComponent * w; g += c.greenComponent * w; b += c.blueComponent * w
+                weight += w
+            }
+        }
+        guard weight > 0 else { return nil }
+        let average = NSColor(deviceRed: r / weight, green: g / weight, blue: b / weight, alpha: 1)
+        return NSColor(
+            deviceHue: average.hueComponent,
+            saturation: min(1, average.saturationComponent * 1.3),
+            brightness: max(0.85, average.brightnessComponent),
+            alpha: 1
+        )
     }
 
     nonisolated private static func perl(function: String) -> Process? {
