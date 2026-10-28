@@ -12,6 +12,8 @@ cp .build/release/NotchIsland "$APP/Contents/MacOS/"
 # 读取「正在播放」的辅助库，由 /usr/bin/perl 加载
 clang -dynamiclib -fobjc-arc -framework Foundation -o "$APP/Contents/Resources/NowPlaying.dylib" Helper/NowPlaying.m
 cp Info.plist "$APP/Contents/"
+# 图标由 Icon/make-icon.swift 生成，改设计后重新生成 Icon/AppIcon.icns
+cp Icon/AppIcon.icns "$APP/Contents/Resources/"
 # 用固定的开发者证书签名：辅助功能权限认的是证书，重新编译后不用再授权一次
 codesign --force --sign "Apple Development" "$APP"
 

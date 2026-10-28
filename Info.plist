@@ -10,6 +10,8 @@
 	<string>刘海岛</string>
 	<key>CFBundleExecutable</key>
 	<string>NotchIsland</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.jeong.NotchIsland</string>
 	<key>CFBundleName</key>
