@@ -18,8 +18,8 @@
 需要 macOS 26（液态玻璃）和钥匙串里的「Apple Development」证书（保证重建后权限不丢）。
 
 ```bash
-./build.sh
-open build/刘海岛.app
+./build.sh            # 只编译，生成 build/刘海岛.app
+./build.sh --install  # 编译后装到 /Applications 并重启
 ```
 
 首次运行需要在「系统设置 → 隐私与安全性 → 辅助功能」里允许刘海岛（媒体键、消息提醒要用）。

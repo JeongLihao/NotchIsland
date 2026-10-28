@@ -16,3 +16,12 @@ cp Info.plist "$APP/Contents/"
 codesign --force --sign "Apple Development" "$APP"
 
 echo "已生成 $APP"
+
+# ./build.sh --install：装到「应用程序」并重启刘海岛
+if [[ "${1:-}" == "--install" ]]; then
+    pkill -x NotchIsland || true
+    rm -rf "/Applications/刘海岛.app"
+    cp -R "$APP" /Applications/
+    open "/Applications/刘海岛.app"
+    echo "已安装到 /Applications 并重新启动"
+fi
