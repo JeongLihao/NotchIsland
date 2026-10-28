@@ -78,7 +78,12 @@ final class PrivacyMonitor: ObservableObject {
     }
 
     private func updateMic(announce: Bool) {
-        let recording = processes.filter { Self.uint32(of: $0, &Self.runningInputAddress) != 0 }
+        // 浮屿自己为了让音柱跟着歌跳也在录入系统声音，不能算进去，否则一放歌就亮橙点，
+        // 还会盖住真正在录音的应用
+        let me = ProcessInfo.processInfo.processIdentifier
+        let recording = processes.filter {
+            Self.uint32(of: $0, &Self.runningInputAddress) != 0 && Self.pid(of: $0) != me
+        }
         let active = !recording.isEmpty
         guard active != micActive else { return }
         withAnimation(NotchModel.hoverSpring) { micActive = active }
@@ -143,6 +148,17 @@ final class PrivacyMonitor: ObservableObject {
         var ids = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
         guard AudioObjectGetPropertyData(object, &address, 0, nil, &size, &ids) == noErr else { return [] }
         return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
+    }
+
+    private static func pid(of process: AudioObjectID) -> pid_t {
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioProcessPropertyPID,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var value: pid_t = -1
+        var size = UInt32(MemoryLayout<pid_t>.size)
+        return AudioObjectGetPropertyData(process, &address, 0, nil, &size, &value) == noErr ? value : -1
     }
 
     private static func uint32(of object: AudioObjectID, _ address: inout AudioObjectPropertyAddress) -> UInt32 {

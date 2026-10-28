@@ -144,6 +144,10 @@ struct NotchRootView: View {
                 if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
             }
         ))
+        Toggle("音柱跟随声音", isOn: Binding(
+            get: { model.followsAudio },
+            set: { model.followsAudio = $0 }
+        ))
         Divider()
         Button("退出浮屿") { NSApp.terminate(nil) }
     }
