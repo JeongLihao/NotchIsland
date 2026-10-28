@@ -15,8 +15,6 @@ final class MessageMonitor: ObservableObject {
         let title: String
         let body: String
         let date: Date
-        /// 系统横幅本身：还在屏幕上时「点」它，能直接打开具体的聊天
-        let banner: AXUIElement?
 
         static func == (a: Message, b: Message) -> Bool { a.id == b.id }
 
@@ -65,17 +63,11 @@ final class MessageMonitor: ObservableObject {
         }
     }
 
-    /// 跳到消息对应的地方，依次尝试：
-    /// 1. 点系统横幅（和用户亲手点横幅一样，会打开具体的聊天 / 邮件）；
-    /// 2. 横幅已经消失了，就打开对应的应用；
-    /// 3. 都不行（找不到应用、打开失败）就调用 fallback。
+    /// 跳到消息对应的地方：
+    /// - Mac 上装了这个应用：直接打开 Mac 版。不去「点」系统横幅——iPhone 转发来的通知，
+    ///   点横幅会打开「iPhone 镜像」，而用户明明可以在 Mac 上回复。
+    /// - Mac 上没有这个应用：说明通知来自 iPhone，也不开 iPhone 镜像，调用 fallback（展开刘海）。
     func jump(to message: Message, fallback: @escaping () -> Void) {
-        // 横幅消失后，旧的元素「点」了也会回报成功但什么都不发生，所以先确认它还在屏幕上
-        if let banner = message.banner,
-           banners().contains(where: { $0.id == message.id }),
-           AXUIElementPerformAction(banner, kAXPressAction as CFString) == .success {
-            return
-        }
         guard let url = message.appURL else { return fallback() }
         NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, error in
             guard error != nil else { return }
@@ -198,8 +190,7 @@ final class MessageMonitor: ObservableObject {
             icon: running?.icon ?? appURL.map { NSWorkspace.shared.icon(forFile: $0.path) },
             title: fullTitle,
             body: body,
-            date: Date(),
-            banner: banner.element
+            date: Date()
         )
     }
 
