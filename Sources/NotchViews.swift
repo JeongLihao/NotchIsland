@@ -185,7 +185,8 @@ struct CollapsedView: View {
     @ObservedObject var messages: MessageMonitor
 
     var body: some View {
-        let playing = music.track?.isPlaying == true
+        // 暂停后也保持这个样子，只是音柱停住；暂停久了（10 分钟）才缩回去
+        let playing = music.showsInCollapsed
         HStack(spacing: 5) {
             if playing {
                 ArtworkView(image: music.artwork, size: 14, radius: 4)
@@ -198,7 +199,8 @@ struct CollapsedView: View {
             }
             Spacer(minLength: 0)
             if playing {
-                AudioBars(tint: music.artworkTint).frame(width: 14, height: 9)
+                AudioBars(tint: music.artworkTint, isPlaying: music.track?.isPlaying == true)
+                    .frame(width: 14, height: 9)
             }
             if privacy.micActive || privacy.cameraActive || messages.unread > 0 {
                 HStack(spacing: 3) {
@@ -219,15 +221,30 @@ struct CollapsedView: View {
 /// 都用 Core Animation 做，浮屿自己不用每帧重画 SwiftUI。
 struct AudioBars: NSViewRepresentable {
     var tint: NSColor?
+    var isPlaying = true
 
-    func makeNSView(context: Context) -> AudioBarsView { AudioBarsView() }
-    func updateNSView(_ view: AudioBarsView, context: Context) { view.tint = tint ?? .white }
+    func makeNSView(context: Context) -> AudioBarsView { AudioBarsView(playing: isPlaying) }
+    func updateNSView(_ view: AudioBarsView, context: Context) {
+        view.tint = tint ?? .white
+        view.isPlaying = isPlaying
+    }
 }
 
 final class AudioBarsView: NSView {
     private let bars: [CALayer] = (0..<4).map { _ in CALayer() }
     private var link: CADisplayLink?
     private var live = false
+    /// 暂停时停住的样子：高低错落的一排，看得出是音柱
+    private static let restHeights: [CGFloat] = [0.45, 0.75, 0.55, 0.35]
+
+    /// 暂停时音柱平滑落到静止的高度，也不再取电平
+    var isPlaying = true {
+        didSet {
+            guard isPlaying != oldValue else { return }
+            link?.isPaused = !isPlaying
+            if isPlaying { startFakeAnimation() } else { freeze(animated: true) }
+        }
+    }
 
     var tint: NSColor = .white {
         didSet {
@@ -236,15 +253,40 @@ final class AudioBarsView: NSView {
         }
     }
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    init(playing: Bool) {
+        isPlaying = playing
+        super.init(frame: .zero)
         wantsLayer = true
         for bar in bars {
             bar.backgroundColor = NSColor.white.withAlphaComponent(0.92).cgColor
             bar.cornerRadius = 1
             layer?.addSublayer(bar)
         }
-        startFakeAnimation()
+        if playing { startFakeAnimation() } else { freeze(animated: false) }
+    }
+
+    /// 从当前跳到的位置平滑落到静止高度，不会「咔」地一下跳过去
+    private func freeze(animated: Bool) {
+        live = false
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for bar in bars {
+            let current = bar.presentation()?.transform ?? bar.transform
+            bar.removeAnimation(forKey: "bounce")
+            bar.transform = current
+        }
+        CATransaction.commit()
+        CATransaction.begin()
+        if animated {
+            CATransaction.setAnimationDuration(0.35)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+        } else {
+            CATransaction.setDisableActions(true)
+        }
+        for (bar, height) in zip(bars, Self.restHeights) {
+            bar.transform = CATransform3DMakeScale(1, height, 1)
+        }
+        CATransaction.commit()
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -258,10 +300,12 @@ final class AudioBarsView: NSView {
         let link = displayLink(target: self, selector: #selector(tick))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30)
         link.add(to: .main, forMode: .common)
+        link.isPaused = !isPlaying
         self.link = link
     }
 
     @objc private func tick() {
+        guard isPlaying else { return }
         guard let levels = AudioLevels.shared.live() else {
             if live {
                 live = false

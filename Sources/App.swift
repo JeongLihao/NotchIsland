@@ -117,8 +117,8 @@ final class NotchModel: ObservableObject {
 
     /// 平时是一颗比菜单栏矮的小黑胶囊；有东西在放时稍微变宽，放封面和音柱；鼠标放上去微微鼓起
     var collapsedSize: CGSize {
-        let playing = music.track?.isPlaying == true
-        // 在放歌时右边已经有音柱了，亮麦克风 / 摄像头小点要再让出一点位置
+        // 在放（或刚暂停）时右边有封面和音柱，亮麦克风 / 摄像头小点要再让出一点位置
+        let playing = music.showsInCollapsed
         let dots = playing && (privacy.micActive || privacy.cameraActive || messages.unread > 0) ? 12.0 : 0
         let base = CGSize(width: (playing ? 150 : 110) + dots, height: pillHeight)
         return isHovering ? CGSize(width: base.width + 10, height: base.height + 3) : base

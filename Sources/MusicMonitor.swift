@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 
 struct Track: Equatable {
     var bundleID: String
@@ -32,7 +33,16 @@ enum PlayerCommand: Int {
 /// 加载 Resources/NowPlaying.dylib 来读，每秒输出一行 JSON。
 @MainActor
 final class MusicMonitor: ObservableObject {
-    @Published private(set) var track: Track?
+    @Published private(set) var track: Track? {
+        didSet { updatePauseTimer(old: oldValue) }
+    }
+    /// 暂停超过 10 分钟：收起的刘海不再显示这首歌，缩回小黑条
+    @Published private(set) var pauseExpired = false
+    private var pauseTimer: DispatchWorkItem?
+    private static let pauseLinger: TimeInterval = 600
+
+    /// 收起时是否显示封面和音柱：在放，或者暂停了还不到 10 分钟（音柱静止）
+    var showsInCollapsed: Bool { track != nil && !pauseExpired }
     @Published private(set) var artwork: NSImage? {
         didSet { artworkTint = artwork.flatMap(Self.tint(of:)) }
     }
@@ -47,6 +57,27 @@ final class MusicMonitor: ObservableObject {
 
     init() {
         startStream()
+    }
+
+    /// 开始播放、换歌时重新计时；刚暂停时开始数 10 分钟
+    private func updatePauseTimer(old: Track?) {
+        guard let track, !track.isPlaying else {
+            pauseTimer?.cancel()
+            pauseTimer = nil
+            if pauseExpired { pauseExpired = false }
+            return
+        }
+        // 已经在数了（同一首歌一直暂停着）就不重置
+        if old?.isPlaying == false, old?.key == track.key, pauseTimer != nil || pauseExpired { return }
+        pauseTimer?.cancel()
+        if pauseExpired { pauseExpired = false }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                withAnimation(NotchModel.closeSpring) { self?.pauseExpired = true }
+            }
+        }
+        pauseTimer = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.pauseLinger, execute: work)
     }
 
     func position(at date: Date) -> Double {
