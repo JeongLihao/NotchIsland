@@ -181,12 +181,30 @@ enum BuddyLines {
         let hour = Calendar.current.component(.hour, from: now)
         let greetings: [String]
         switch hour {
-        case 5..<9: greetings = ["早～", "早上好！", "新的一天开始啦"]
-        case 9..<12: greetings = ["上午好", "上午效率最高，冲！", "喝口水再继续"]
-        case 12..<14: greetings = ["吃午饭了吗？", "午休时间～", "吃饱了才有力气"]
-        case 14..<18: greetings = ["下午好", "下午茶时间？", "撑住，快下班了"]
-        case 18..<23: greetings = ["晚上好", "今天辛苦啦", "晚上也别太累"]
-        default: greetings = ["这么晚还没睡？", "夜深了，早点休息", "熬夜伤身哦"]
+        case 5..<9: greetings = [
+            "早～", "早上好！", "新的一天开始啦",
+            "吃早饭了吗？", "早起的螃蟹\n有虫吃 🦀", "今天也请多指教",
+        ]
+        case 9..<12: greetings = [
+            "上午好", "上午效率最高，冲！", "喝口水再继续",
+            "专注模式启动", "眼睛累了就\n看看远处", "今天的待办\n清掉几个了？",
+        ]
+        case 12..<14: greetings = [
+            "吃午饭了吗？", "午休时间～", "吃饱了才有力气",
+            "中午想吃什么？", "眯一会儿吧\n我帮你看着", "饭后散散步\n消消食",
+        ]
+        case 14..<18: greetings = [
+            "下午好", "下午茶时间？", "撑住，快下班了",
+            "犯困了？\n起来伸个懒腰", "来杯咖啡续命 ☕️", "下午也要\n保持好心情",
+        ]
+        case 18..<23: greetings = [
+            "晚上好", "今天辛苦啦", "晚上也别太累",
+            "晚饭吃了吗？", "今天过得怎么样？", "放首歌\n放松一下 🎵",
+        ]
+        default: greetings = [
+            "这么晚还没睡？", "夜深了，早点休息", "熬夜伤身哦",
+            "我都困了…\n你也睡吧", "明天的事\n明天再说", "睡前别刷手机啦",
+        ]
         }
 
         // 气泡一行大约 13 个字，每句话只说一件事，最多两行
@@ -237,10 +255,45 @@ enum BuddyLines {
             result.append(hour >= 18 ? "今明两天\n都没有日程 🎉" : "接下来\n没有日程啦")
         }
 
-        result.append(greetings[1])
-        result.append(greetings[2])
+        result.append(contentsOf: greetings.dropFirst())
+
+        // 按星期说话（1 是周日）
+        switch Calendar.current.component(.weekday, from: now) {
+        case 2: result.append("周一啦\n新的一周，一起加油")
+        case 4: result.append("周三了\n这周已经过半啦")
+        case 6: result.append("周五了！\n周末就在眼前 🎉")
+        case 7, 1: result.append("周末愉快\n今天不写代码也行")
+        default: break
+        }
+
+        result.append(contentsOf: claudeLines)
         return result
     }
+
+    /// 小克作为 Claude Code 里的小螃蟹会说的话
+    private static let claudeLines = [
+        "我是小克\nClaude Code 里的小螃蟹 🦀",
+        "有 bug？\n我们一起修",
+        "记得\ngit commit 哦",
+        "今天想做点\n什么好玩的？",
+        "Hello, world!",
+        "我的钳子\n敲键盘可快了",
+        "想不通的时候\n就多想一会儿",
+        "写累了就休息\n代码不会跑掉的",
+        "上下文太长了？\n试试 /compact",
+        "先读懂代码\n再动手改",
+        "小步提交\n出错好回头",
+        "你写的代码\n比昨天更好了",
+    ]
+
+    /// 连戳小克时的抗议
+    static let pokeLines = [
+        "别戳啦！🦀",
+        "好痒…\n别戳了",
+        "再戳我就\n钻回终端里了",
+        "钳子要\n夹你了哦 ✂️",
+        "我要生气了！\n（并没有）",
+    ]
 
     /// WMO 天气代码
     private static func describe(_ code: Int) -> String {

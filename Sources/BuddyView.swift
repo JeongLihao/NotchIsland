@@ -4,6 +4,9 @@ import SwiftUI
 struct BuddySection: View {
     @ObservedObject var buddy: BuddyStore
     @ObservedObject var system: SystemMonitor
+    /// 彩蛋：2 秒内连戳 5 次，小克会抗议一下
+    @State private var pokes: [Date] = []
+    @State private var protest: String?
 
     private var mood: BuddyMood {
         let memory = system.memTotal > 0 ? Double(system.memUsed) / Double(system.memTotal) : 0
@@ -15,11 +18,9 @@ struct BuddySection: View {
             now: Date(), weather: buddy.weather, event: buddy.nextEvent, mood: mood,
             calendarDenied: buddy.calendarDenied, locationDenied: buddy.locationDenied
         )
-        let line = lines[buddy.lineIndex % lines.count]
+        let line = protest ?? lines[buddy.lineIndex % lines.count]
         HStack(spacing: 8) {
-            BuddyCharacter(mood: mood) {
-                withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { buddy.lineIndex += 1 }
-            }
+            BuddyCharacter(mood: mood) { poke() }
             .frame(width: 56, height: 52)
             SpeechBubble {
                 Text(line)
@@ -31,6 +32,27 @@ struct BuddySection: View {
                     .transition(.opacity.combined(with: .offset(y: 4)))
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    private func poke() {
+        let now = Date()
+        pokes = pokes.filter { now.timeIntervalSince($0) < 2 } + [now]
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
+            if pokes.count >= 5 {
+                pokes = []
+                protest = BuddyLines.pokeLines.randomElement()
+            } else {
+                protest = nil
+                buddy.lineIndex += 1
+            }
+        }
+        // 抗议几秒后消气
+        if protest != nil {
+            let current = protest
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                if protest == current { withAnimation { protest = nil } }
+            }
         }
     }
 }
