@@ -60,6 +60,7 @@ final class NotchModel: ObservableObject {
     let privacy = PrivacyMonitor()
     let shelf = ShelfStore()
     let messages = MessageMonitor()
+    let buddy = BuddyStore()
     private var hudHide: DispatchWorkItem?
 
     /// 展开时带一点回弹，收起时干脆利落
@@ -140,7 +141,10 @@ final class NotchModel: ObservableObject {
     func setExpanded(_ value: Bool) {
         guard value != isExpanded else { return }
         system.setActive(value)
-        if value { messages.markRead() }
+        if value {
+            messages.markRead()
+            buddy.refresh()
+        }
         if value { isHovering = false }
         // 收起时让内容先淡出（0.1 秒），岛稍后再缩
         withAnimation(value ? Self.openSpring : Self.closeSpring.delay(0.07)) { isExpanded = value }

@@ -419,7 +419,7 @@ struct ExpandedView: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 12) {
-                MusicSection(music: music).frame(maxWidth: .infinity)
+                MusicSection(music: music, buddy: model.buddy, system: system).frame(maxWidth: .infinity)
                 Rectangle().fill(.quaternary).frame(width: 1).padding(.vertical, 4)
                 StatsSection(system: system).frame(width: 108)
             }
@@ -444,6 +444,8 @@ struct ExpandedView: View {
 
 struct MusicSection: View {
     @ObservedObject var music: MusicMonitor
+    let buddy: BuddyStore
+    let system: SystemMonitor
 
     var body: some View {
         if let track = music.track {
@@ -475,14 +477,8 @@ struct MusicSection: View {
                 }
             }
         } else {
-            HStack(spacing: 10) {
-                ArtworkView(image: nil, size: 50, radius: 10).opacity(0.5)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("没有正在播放").font(.system(size: 12, weight: .semibold))
-                    Text("播放音乐或视频后显示").font(.system(size: 10)).foregroundStyle(.tertiary)
-                }
-                Spacer()
-            }
+            // 不放歌时左边不空着：小克报天气、日程，心情跟着电脑走
+            BuddySection(buddy: buddy, system: system)
         }
     }
 }
