@@ -223,7 +223,6 @@ struct BuddyCharacter: View {
     @State private var step = false
     @State private var waving = false
     @State private var hop = false
-    @State private var tasks: [Task<Void, Never>] = []
 
     /// 官方配色
     private static let skin = Color(red: 215 / 255, green: 119 / 255, blue: 87 / 255)
@@ -253,10 +252,9 @@ struct BuddyCharacter: View {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { waving = false }
             onTap()
         }
-        .onAppear(perform: start)
-        .onDisappear(perform: stop)
-        .onChange(of: motionsAllowed) { _, _ in start() }
-        .onChange(of: mood) { _, _ in start() }
+        // 踏步、眨眼交给 .task：小克消失时 SwiftUI 自动取消，心情变了自动重来。
+        // 以前手动开关，收起的瞬间心情一变就会重新开起来、再也没人关
+        .task(id: "\(mood)-\(motionsAllowed)") { await animate() }
         .task(id: "\(scene.rawValue)-\(motionsAllowed)") {
             propMoving = false
             guard scene != .idle, motionsAllowed else { return }
@@ -269,37 +267,35 @@ struct BuddyCharacter: View {
         }
     }
 
-    /// 只在面板展开、小克看得见时动：浮动、踏步、眨眼
-    private func stop() {
-        tasks.forEach { $0.cancel() }
-        tasks = []
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { floating = false; step = false; blinking = false }
-    }
-
-    private func start() {
-        stop()
-        guard motionsAllowed else { return }
-        withAnimation(.easeInOut(duration: 1.6).repeatForever(autoreverses: true)) { floating = true }
-        tasks = [
-            Task { @MainActor in
-                while !Task.isCancelled {
-                    // 打瞌睡时不踏步；紧张时腿抖得快
-                    let interval: Double = mood == .nervous ? 0.12 : 0.45
-                    do { try await Task.sleep(for: .seconds(interval)) } catch { return }
-                    if mood != .sleepy { step.toggle() }
-                }
-            },
-            Task { @MainActor in
-                while !Task.isCancelled {
-                    do { try await Task.sleep(for: .seconds(Double.random(in: 2.5...5))) } catch { return }
-                    blinking = true
-                    do { try await Task.sleep(for: .seconds(0.13)) } catch { return }
-                    blinking = false
-                }
-            },
-        ]
+    /// 只在小克看得见时动：浮动、踏步、眨眼。
+    /// 不用 repeatForever：无限动画会让收起时正在消失的面板永远「消失不完」，在后台一直重画（CPU 6～8%）。
+    /// 改成循环里每 1.6 秒触发一次有限的浮动动画，小克一消失循环就被取消，最多 1.6 秒内收尾。
+    private func animate() async {
+        step = false
+        blinking = false
+        guard motionsAllowed else {
+            floating = false
+            return
+        }
+        // 打瞌睡时不踏步；紧张时腿抖得快
+        let interval: Double = mood == .nervous ? 0.12 : 0.45
+        let floatPeriod = 1.6
+        var nextBlink = Date().addingTimeInterval(.random(in: 2.5...5))
+        var nextFloat = Date()
+        while !Task.isCancelled {
+            if Date() >= nextFloat {
+                withAnimation(.easeInOut(duration: floatPeriod)) { floating.toggle() }
+                nextFloat = Date().addingTimeInterval(floatPeriod)
+            }
+            do { try await Task.sleep(for: .seconds(interval)) } catch { return }
+            if mood != .sleepy { step.toggle() }
+            if Date() >= nextBlink {
+                blinking = true
+                do { try await Task.sleep(for: .seconds(0.13)) } catch { return }
+                blinking = false
+                nextBlink = Date().addingTimeInterval(.random(in: 2.5...5))
+            }
+        }
     }
 
     private func draw(in context: inout GraphicsContext, unit u: CGFloat) {
