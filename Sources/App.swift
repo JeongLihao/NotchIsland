@@ -38,6 +38,8 @@ final class NotchModel: ObservableObject {
         var icon: NSImage? = nil
         /// 消息提醒对应的消息，点提示时跳过去
         var message: MessageMonitor.Message? = nil
+        var delivery: BuddyDelivery? = nil
+        var isSummary: Bool { icon != nil || delivery != nil }
     }
 
     @Published private(set) var isExpanded = false
@@ -67,6 +69,8 @@ final class NotchModel: ObservableObject {
         didSet { UserDefaults.standard.set(autoShelf, forKey: "autoShelf") }
     }
     private var hudHide: DispatchWorkItem?
+    private var noticeQueue = NoticeQueue<Notice>()
+    private var noticeDuration: TimeInterval = 1.8
 
     /// 展开时带一点回弹，收起时干脆利落
     static let openSpring = Animation.spring(response: 0.48, dampingFraction: 0.72)
@@ -77,6 +81,14 @@ final class NotchModel: ObservableObject {
     var onExpandedChange: ((Bool) -> Void)?
 
     init() {
+        shelf.onAdd = { [weak self] count, kind in
+            guard let self else { return }
+            let delivery = BuddyDelivery(kind: kind, count: count)
+            self.buddy.receive(delivery)
+            if kind == .dragged, self.buddy.playful {
+                self.showNotice(Notice(text: "小克接住了，已放进暂存区", delivery: delivery), duration: 4)
+            }
+        }
         levels.onChange = { [weak self] kind, level, muted in
             self?.showHUD(kind, level: level, muted: muted)
         }
@@ -98,11 +110,13 @@ final class NotchModel: ObservableObject {
         // 刚截的图、刚下载完的文件进暂存区，弹一下缩略图；点提示展开就能看到暂存区
         arrivals.onArrival = { [weak self] url, kind in
             guard let self, self.autoShelf else { return }
-            self.shelf.add([url])
+            let added = self.shelf.add([url], origin: kind == .screenshot ? .screenshot : .download)
+            guard added > 0 else { return }
             let name = FileManager.default.displayName(atPath: url.path)
             self.showNotice(Notice(
                 text: kind == .screenshot ? "截图已放进暂存区" : "下载好了：\(name)",
-                icon: ArrivalWatcher.thumbnail(for: url)
+                icon: ArrivalWatcher.thumbnail(for: url),
+                delivery: self.buddy.playful ? self.buddy.delivery : nil
             ), duration: 4)
         }
         levels.onRouteChange = { [weak self] symbol, name in
@@ -139,7 +153,7 @@ final class NotchModel: ObservableObject {
     /// 消息提醒要放图标和一行字，比别的提示宽一些
     /// 消息提示同时变高（比菜单栏略高一点），像灵动岛来消息时整体「鼓」起来，而不是被拉成一条扁线
     var noticeSize: CGSize {
-        notice?.icon != nil
+        notice?.isSummary == true
             ? CGSize(width: 290, height: pillHeight + 12)
             : CGSize(width: 200, height: pillHeight)
     }
@@ -158,9 +172,14 @@ final class NotchModel: ObservableObject {
         system.setActive(value)
         if value {
             messages.markRead()
+            shelf.refreshAvailability()
             buddy.refresh()
+            hudHide?.cancel()
+            noticeQueue.clear()
+            hud = nil
+            notice = nil
         }
-        if value { isHovering = false }
+        if value { isHovering = false } else { shelf.previewURL = nil }
         // 收起时让内容先淡出（0.1 秒），岛稍后再缩
         withAnimation(value ? Self.openSpring : Self.closeSpring.delay(0.07)) { isExpanded = value }
         onExpandedChange?(value)
@@ -180,7 +199,7 @@ final class NotchModel: ObservableObject {
         guard value != isHovering, !isExpanded else { return }
         withAnimation(Self.hoverSpring) { isHovering = value }
         // 鼠标停在消息上时先不收，移开 1.5 秒后再收
-        if notice?.icon != nil {
+        if notice?.isSummary == true {
             if value { hudHide?.cancel() } else { scheduleHide(after: 1.5) }
         }
     }
@@ -193,48 +212,70 @@ final class NotchModel: ObservableObject {
     }
 
     private func showHUD(_ kind: HUDKind, level: Float, muted: Bool) {
+        guard !isExpanded else { return }
+        // 音量 / 亮度要立即响应；被打断的摘要在 HUD 结束后重新显示。
+        if let notice {
+            noticeQueue.append(notice, duration: noticeDuration, first: true)
+        }
         hudLevel = level
         hudMuted = muted
-        if hud != kind || notice != nil {
-            withAnimation(Self.openSpring) {
-                hud = kind
-                notice = nil
-            }
+        withAnimation(Self.openSpring) {
+            hud = kind
+            notice = nil
         }
         scheduleHide(after: 1.6)
     }
 
-    /// 点刘海：正在显示消息提示时跳到那条消息，跳不过去再展开；其余情况直接展开
+    /// 点消息打开对应应用，随后继续显示排队的提示。
     func tap() {
         guard let message = notice?.message else { return setExpanded(true) }
         messages.markRead()
-        hudHide?.cancel()
-        withAnimation(Self.closeSpring.delay(0.07)) { notice = nil }
+        advanceNotice()
         messages.jump(to: message) { [weak self] in
             self?.setExpanded(true)
         }
     }
 
     private func showNotice(_ value: Notice, duration: Double = 1.8) {
-        if notice != value || hud != nil {
-            // 消息提示要拉得更宽，用稍软一点的弹簧，看起来是「舒展」开而不是「弹」开
-            withAnimation(value.icon != nil ? .spring(response: 0.5, dampingFraction: 0.76) : Self.openSpring) {
+        // 展开时消息和文件已经可以看到，不在收起后补播旧提示。
+        guard !isExpanded else {
+            if value.message != nil { messages.markRead() }
+            return
+        }
+        if hud != nil || (notice != nil && notice != value) {
+            noticeQueue.append(value, duration: duration)
+            return
+        }
+        presentNotice(value, duration: duration)
+    }
+
+    private func presentNotice(_ value: Notice, duration: TimeInterval) {
+        noticeDuration = duration
+        withAnimation(value.isSummary ? .spring(response: 0.5, dampingFraction: 0.76) : Self.openSpring) {
+            hud = nil
+            notice = value
+        }
+        hudHide?.cancel()
+        // 鼠标已经停在岛上时，新摘要同样保持可读。
+        if !(isHovering && value.isSummary) { scheduleHide(after: duration) }
+    }
+
+    private func advanceNotice() {
+        hudHide?.cancel()
+        if !isExpanded, let next = noticeQueue.pop() {
+            presentNotice(next.value, duration: next.duration)
+        } else {
+            withAnimation(Self.closeSpring.delay(0.07)) {
                 hud = nil
-                notice = value
+                notice = nil
             }
         }
-        scheduleHide(after: duration)
     }
 
     private func scheduleHide(after seconds: Double) {
         hudHide?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                withAnimation(Self.closeSpring.delay(0.07)) {
-                    self?.hud = nil
-                    self?.notice = nil
-                }
-            }
+            MainActor.assumeIsolated { self?.advanceNotice() }
         }
         hudHide = work
         DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: work)
@@ -299,7 +340,10 @@ final class NotchController {
 
         // 点到别的应用（或桌面、菜单栏）就收起
         if let m = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown], handler: { [weak self] _ in
-            MainActor.assumeIsolated { self?.model.setExpanded(false) }
+            MainActor.assumeIsolated {
+                guard let self, self.model.shelf.previewURL == nil else { return }
+                self.model.setExpanded(false)
+            }
         }) { monitors.append(m) }
 
         // 鼠标动了才检查悬停 / 移开：在别的应用上方走全局监听，在刘海上方走本地监听
@@ -422,7 +466,7 @@ final class NotchController {
         panel.ignoresMouseEvents = !(inside || model.isExpanded)
 
         // 按着鼠标（正在把文件拖进 / 拖出暂存区）时不收起，松开后再动鼠标才收
-        guard model.isExpanded, !inside, !Self.mouseIsDown else {
+        guard model.isExpanded, model.shelf.previewURL == nil, !inside, !Self.mouseIsDown else {
             leaveTimer?.invalidate()
             leaveTimer = nil
             return
@@ -433,7 +477,7 @@ final class NotchController {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.leaveTimer = nil
-                if !self.mouseIsInside(), !Self.mouseIsDown { self.model.setExpanded(false) }
+                if self.model.shelf.previewURL == nil, !self.mouseIsInside(), !Self.mouseIsDown { self.model.setExpanded(false) }
             }
         }
     }

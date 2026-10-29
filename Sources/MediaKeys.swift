@@ -12,6 +12,7 @@ final class MediaKeys {
 
     private var tap: CFMachPort?
     private var timer: Timer?
+    private var routing = MediaKeyRouting()
 
     // IOKit/hidsystem/ev_keymap.h 里的按键编号
     private enum Key: Int {
@@ -71,6 +72,7 @@ final class MediaKeys {
     }
 
     private func reenable() {
+        routing = MediaKeyRouting()
         if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
     }
 
@@ -80,45 +82,63 @@ final class MediaKeys {
         let data = event.data1
         guard let key = Key(rawValue: (data & 0xFFFF0000) >> 16) else { return false }
         let isDown = ((data & 0xFF00) >> 8) == 0xA
-        // 按下时调节，松开的事件也吞掉，否则系统还会弹提示
+        // 只有调节成功才接管按下和松开；失败时完整交给系统。
+        var handled = false
         if isDown {
             // ⌥⇧ 一起按时细调（1/4 格），和系统习惯一致
             let fine = event.modifierFlags.contains([.option, .shift])
             let step: Float = fine ? 1.0 / 64 : 1.0 / 16
             switch key {
-            case .soundUp: changeVolume(by: step)
-            case .soundDown: changeVolume(by: -step)
-            case .mute: toggleMute()
-            case .brightnessUp: changeBrightness(by: step)
-            case .brightnessDown: changeBrightness(by: -step)
+            case .soundUp: handled = changeVolume(by: step)
+            case .soundDown: handled = changeVolume(by: -step)
+            case .mute: handled = toggleMute()
+            case .brightnessUp: handled = changeBrightness(by: step)
+            case .brightnessDown: handled = changeBrightness(by: -step)
             }
         }
-        return true
+        return routing.route(code: key.rawValue, isDown: isDown, handled: handled)
     }
 
-    private func changeVolume(by delta: Float) {
+    private func changeVolume(by delta: Float) -> Bool {
         guard let device = LevelMonitor.outputDevice(),
-              let current = LevelMonitor.volume(of: device) else { return }
+              let current = LevelMonitor.volume(of: device) else { return false }
         // 和系统一样：对齐到格子上
         let steps: Float = abs(delta) < 1.0 / 16 ? 64 : 16
         let value = min(1, max(0, ((current + delta) * steps).rounded() / steps))
-        LevelMonitor.setVolume(value, of: device)
+        guard LevelMonitor.setVolume(value, of: device) else { return false }
         if value > 0 { LevelMonitor.setMuted(false, device) }
-        onChange?(.volume, value, false)
+        onChange?(.volume, value, LevelMonitor.isMuted(device))
+        return true
     }
 
-    private func toggleMute() {
-        guard let device = LevelMonitor.outputDevice() else { return }
-        let muted = !LevelMonitor.isMuted(device)
-        LevelMonitor.setMuted(muted, device)
+    private func toggleMute() -> Bool {
+        guard let device = LevelMonitor.outputDevice(),
+              let current = LevelMonitor.mutedState(device) else { return false }
+        let muted = !current
+        guard LevelMonitor.setMuted(muted, device) else { return false }
         onChange?(.volume, LevelMonitor.volume(of: device) ?? 0, muted)
+        return true
     }
 
-    private func changeBrightness(by delta: Float) {
-        guard let current = LevelMonitor.brightness() else { return }
+    private func changeBrightness(by delta: Float) -> Bool {
+        guard let current = LevelMonitor.brightness() else { return false }
         let steps: Float = abs(delta) < 1.0 / 16 ? 64 : 16
         let value = min(1, max(0, ((current + delta) * steps).rounded() / steps))
-        LevelMonitor.setBrightness(value)
+        guard LevelMonitor.setBrightness(value) else { return false }
         onChange?(.brightness, value, false)
+        return true
+    }
+}
+
+/// 记录实际接管的按下，避免把系统处理的按键松开吞掉。
+struct MediaKeyRouting {
+    private var intercepted: Set<Int> = []
+
+    mutating func route(code: Int, isDown: Bool, handled: Bool = false) -> Bool {
+        if isDown {
+            if handled { intercepted.insert(code) } else { intercepted.remove(code) }
+            return handled
+        }
+        return intercepted.remove(code) != nil
     }
 }

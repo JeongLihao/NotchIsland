@@ -13,16 +13,28 @@ final class ArrivalWatcher {
     private var sources: [DispatchSourceFileSystemObject] = []
     private var known: [URL: Set<String>] = [:]
     private var pending: Set<URL> = []
+    private struct Candidate {
+        var attempts = 0
+        var size: Int64?
+        var modified: Date?
+    }
+    private var candidates: [URL: Candidate] = [:]
+    private var retry: DispatchWorkItem?
 
     /// 浏览器下载到一半的临时文件
     private static let partialExtensions: Set<String> = ["crdownload", "download", "part", "partial", "tmp", "opdownload"]
 
-    init() {
+    init(folders suppliedFolders: [URL]? = nil) {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let downloads = home.appendingPathComponent("Downloads")
         var folders = [downloads, Self.screenshotFolder(home: home)]
         if folders[0].standardizedFileURL == folders[1].standardizedFileURL { folders.removeLast() }
-        for folder in folders { watch(folder) }
+        for folder in suppliedFolders ?? folders { watch(folder) }
+    }
+
+    deinit {
+        retry?.cancel()
+        for source in sources { source.cancel() }
     }
 
     /// 截图保存位置：用户在「截屏」里改过就用改过的，默认是桌面
@@ -66,12 +78,51 @@ final class ArrivalWatcher {
         for name in added.sorted() {
             let url = folder.appendingPathComponent(name)
             guard !Self.partialExtensions.contains(url.pathExtension.lowercased()) else { continue }
+            if candidates[url] == nil { candidates[url] = Candidate() }
+        }
+        if retry == nil { checkCandidates() }
+    }
+
+    /// 来源标记可能晚于文件出现；只对新文件有限重试，并等待大小和修改时间稳定。
+    private func checkCandidates() {
+        retry?.cancel()
+        retry = nil
+        for url in Array(candidates.keys) {
+            guard var candidate = candidates[url] else { continue }
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  attributes[.type] as? FileAttributeType == .typeRegular else {
+                candidates.removeValue(forKey: url)
+                continue
+            }
+            let size = (attributes[.size] as? NSNumber)?.int64Value
+            let modified = attributes[.modificationDate] as? Date
+            let stable = candidate.attempts > 0 && size == candidate.size && modified == candidate.modified
+            candidate.attempts += 1
+            candidate.size = size
+            candidate.modified = modified
+            let kind: Kind?
             if Self.hasAttribute(url, "com.apple.metadata:kMDItemIsScreenCapture") {
-                onArrival?(url, .screenshot)
+                kind = .screenshot
             } else if Self.hasAttribute(url, "com.apple.metadata:kMDItemWhereFroms") {
-                onArrival?(url, .download)
+                kind = .download
+            } else {
+                kind = nil
+            }
+            if stable, let kind {
+                candidates.removeValue(forKey: url)
+                onArrival?(url, kind)
+            } else if candidate.attempts >= 10 {
+                candidates.removeValue(forKey: url)
+            } else {
+                candidates[url] = candidate
             }
         }
+        guard !candidates.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.checkCandidates() }
+        }
+        retry = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1, execute: work)
     }
 
     private static func names(in folder: URL) -> [String] {

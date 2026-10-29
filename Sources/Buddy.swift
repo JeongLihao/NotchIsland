@@ -28,6 +28,12 @@ final class BuddyStore: NSObject, ObservableObject, CLLocationManagerDelegate {
     @Published private(set) var locationDenied = false
     /// 点小克换一句
     @Published var lineIndex = 0
+    @Published private(set) var delivery: BuddyDelivery?
+    @Published var playful = UserDefaults.standard.object(forKey: "buddyPlayful") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(playful, forKey: "buddyPlayful") }
+    }
+
+    func receive(_ delivery: BuddyDelivery) { self.delivery = delivery }
 
     private let store = EKEventStore()
     private let location = CLLocationManager()

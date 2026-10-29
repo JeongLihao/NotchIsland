@@ -40,7 +40,7 @@ struct NotchRootView: View {
     private var expanded: Bool { model.isExpanded }
     private var topRadius: CGFloat { expanded ? 10 : 5 }
     /// 消息提示更高，圆角跟着加大
-    private var bottomRadius: CGFloat { expanded ? 20 : (model.notice?.icon != nil ? 14 : 9) }
+    private var bottomRadius: CGFloat { expanded ? 20 : (model.notice?.isSummary == true ? 14 : 9) }
     /// 1 是系统默认的常规玻璃，越小越透
     private let glassOpacity: Double = 0.8
 
@@ -111,7 +111,7 @@ struct NotchRootView: View {
                     insertion: .blurScale.animation(.easeOut(duration: 0.2).delay(0.12)),
                     removal: .blurScale.animation(.easeIn(duration: 0.1))
                 ))
-        } else if let notice = model.notice, notice.icon != nil {
+        } else if let notice = model.notice, notice.isSummary {
             // 消息提示的入场分几步（图标弹出、文字滑入）在视图里自己做，这里只管退场
             MessageNoticeView(notice: notice)
                 .onBlack()
@@ -143,6 +143,10 @@ struct NotchRootView: View {
             set: { on in
                 if on { try? SMAppService.mainApp.register() } else { try? SMAppService.mainApp.unregister() }
             }
+        ))
+        Toggle("小克小剧场", isOn: Binding(
+            get: { model.buddy.playful },
+            set: { model.buddy.playful = $0 }
         ))
         Toggle("截图和下载自动暂存", isOn: Binding(
             get: { model.autoShelf },
@@ -450,13 +454,37 @@ struct MusicSection: View {
     @ObservedObject var music: MusicMonitor
     let buddy: BuddyStore
     let system: SystemMonitor
+    @State private var showsBuddy = false
 
     var body: some View {
-        if let track = music.track {
+        ZStack(alignment: .topTrailing) {
+            section
+            if music.track != nil {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { showsBuddy.toggle() }
+                } label: {
+                    Image(systemName: showsBuddy ? "music.note" : "bubble.left")
+                        .font(.system(size: 9, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 22, height: 22)
+                        .background(.primary.opacity(0.06), in: Circle())
+                }
+                .buttonStyle(.plain)
+                .help(showsBuddy ? "返回播放器" : "看看小克")
+                .accessibilityLabel(showsBuddy ? "返回播放器" : "看看小克")
+            }
+        }
+        .onChange(of: music.track == nil) { _, empty in
+            if empty { showsBuddy = false }
+        }
+    }
+
+    @ViewBuilder private var section: some View {
+        if let track = music.track, !showsBuddy {
             HStack(spacing: 9) {
                 ArtworkView(image: music.artwork, size: 50, radius: 10)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                    Text(track.title).font(.system(size: 12, weight: .semibold)).lineLimit(1).padding(.trailing, 24)
                     Text(track.subtitle).font(.system(size: 10.5)).foregroundStyle(.secondary).lineLimit(1)
                     TimelineView(.periodic(from: .now, by: 0.5)) { context in
                         let pos = music.position(at: context.date)
@@ -482,7 +510,7 @@ struct MusicSection: View {
             }
         } else {
             // 不放歌时左边不空着：小克报天气、日程，心情跟着电脑走
-            BuddySection(buddy: buddy, system: system)
+            BuddySection(buddy: buddy, system: system).padding(.trailing, music.track != nil ? 24 : 0)
         }
     }
 }
@@ -543,11 +571,14 @@ struct MessageNoticeView: View {
     var body: some View {
         HStack(spacing: 8) {
             Group {
-                if let icon = notice.icon {
+                if let delivery = notice.delivery {
+                    BuddyCharacter(mood: .normal, scene: delivery.scene) {}
+                        .accessibilityLabel("小克接住了文件")
+                } else if let icon = notice.icon {
                     Image(nsImage: icon).resizable().aspectRatio(contentMode: .fit)
                 }
             }
-            .frame(width: 20, height: 20)
+            .frame(width: notice.delivery != nil ? 32 : 20, height: notice.delivery != nil ? 30 : 20)
             .scaleEffect(iconIn ? 1 : 0.3)
             .opacity(iconIn ? 1 : 0)
             ZStack(alignment: .leading) {

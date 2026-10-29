@@ -176,23 +176,27 @@ final class LevelMonitor {
         return status == noErr ? value : nil
     }
 
-    static func isMuted(_ device: AudioDeviceID) -> Bool {
-        guard AudioObjectHasProperty(device, &muteAddress) else { return false }
+    static func isMuted(_ device: AudioDeviceID) -> Bool { mutedState(device) ?? false }
+
+    static func mutedState(_ device: AudioDeviceID) -> Bool? {
+        guard AudioObjectHasProperty(device, &muteAddress) else { return nil }
         var value = UInt32(0)
         var size = UInt32(MemoryLayout<UInt32>.size)
         let status = AudioObjectGetPropertyData(device, &muteAddress, 0, nil, &size, &value)
-        return status == noErr && value != 0
+        return status == noErr ? value != 0 : nil
     }
 
-    static func setVolume(_ value: Float, of device: AudioDeviceID) {
+    @discardableResult
+    static func setVolume(_ value: Float, of device: AudioDeviceID) -> Bool {
         var value = Float32(value)
-        AudioObjectSetPropertyData(device, &volumeAddress, 0, nil, UInt32(MemoryLayout<Float32>.size), &value)
+        return AudioObjectSetPropertyData(device, &volumeAddress, 0, nil, UInt32(MemoryLayout<Float32>.size), &value) == noErr
     }
 
-    static func setMuted(_ muted: Bool, _ device: AudioDeviceID) {
-        guard AudioObjectHasProperty(device, &muteAddress) else { return }
+    @discardableResult
+    static func setMuted(_ muted: Bool, _ device: AudioDeviceID) -> Bool {
+        guard AudioObjectHasProperty(device, &muteAddress) else { return false }
         var value = UInt32(muted ? 1 : 0)
-        AudioObjectSetPropertyData(device, &muteAddress, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value)
+        return AudioObjectSetPropertyData(device, &muteAddress, 0, nil, UInt32(MemoryLayout<UInt32>.size), &value) == noErr
     }
 
     // MARK: 亮度（私有框架 DisplayServices）
@@ -242,7 +246,9 @@ final class LevelMonitor {
         return getBrightness(CGMainDisplayID(), &value) == 0 ? value : nil
     }
 
-    static func setBrightness(_ value: Float) {
-        _ = setBrightnessFn?(CGMainDisplayID(), value)
+    @discardableResult
+    static func setBrightness(_ value: Float) -> Bool {
+        guard let setBrightnessFn else { return false }
+        return setBrightnessFn(CGMainDisplayID(), value) == 0
     }
 }

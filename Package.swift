@@ -5,6 +5,7 @@ let package = Package(
     name: "NotchIsland",
     platforms: [.macOS(.v14)],
     targets: [
-        .executableTarget(name: "NotchIsland", path: "Sources")
+        .executableTarget(name: "NotchIsland", path: "Sources"),
+        .testTarget(name: "NotchIslandTests", dependencies: ["NotchIsland"])
     ]
 )
