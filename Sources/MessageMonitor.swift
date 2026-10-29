@@ -67,8 +67,9 @@ final class MessageMonitor: ObservableObject {
     /// - Mac 上装了这个应用：直接打开 Mac 版。不去「点」系统横幅——iPhone 转发来的通知，
     ///   点横幅会打开「iPhone 镜像」，而用户明明可以在 Mac 上回复。
     /// - Mac 上没有这个应用：说明通知来自 iPhone，也不开 iPhone 镜像，调用 fallback（展开刘海）。
+    /// - 永远不打开「iPhone镜像」：iPhone 转发来的通知来源就是它，打开会去连 iPhone，用户不要。
     func jump(to message: Message, fallback: @escaping () -> Void) {
-        guard let url = message.appURL else { return fallback() }
+        guard let url = message.appURL, !Self.isBlocked(url) else { return fallback() }
         NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, error in
             guard error != nil else { return }
             DispatchQueue.main.async { fallback() }
@@ -180,14 +181,16 @@ final class MessageMonitor: ObservableObject {
         }
         let running = NSWorkspace.shared.runningApplications.first { $0.localizedName == app }
         // 应用没在运行时按名字找安装位置（「脚本编辑器」这类系统应用也能找到）
-        let appURL = running?.bundleURL ?? installedApp(named: app)
+        let found = running?.bundleURL ?? installedApp(named: app)
+        // 来源是「iPhone镜像」（iPhone 转发的通知）时不记应用，点了就展开浮屿；图标照用，一看就知道来自 iPhone
+        let appURL = found.flatMap { isBlocked($0) ? nil : $0 }
         // 有副标题时（聊天软件常把发送人放这里）拼到标题后面
         let fullTitle = subtitle.isEmpty ? title : (title.isEmpty ? subtitle : "\(title) · \(subtitle)")
         return Message(
             id: banner.id,
             app: app,
             appURL: appURL,
-            icon: running?.icon ?? appURL.map { NSWorkspace.shared.icon(forFile: $0.path) },
+            icon: running?.icon ?? found.map { NSWorkspace.shared.icon(forFile: $0.path) },
             title: fullTitle,
             body: body,
             date: Date()
@@ -211,6 +214,14 @@ final class MessageMonitor: ObservableObject {
             installed = map
         }
         return installed?[name]
+    }
+
+    /// 永远不替用户打开的应用
+    private static let neverOpen: Set<String> = ["com.apple.ScreenContinuity"]  // iPhone镜像
+
+    static func isBlocked(_ url: URL) -> Bool {
+        guard let id = Bundle(url: url)?.bundleIdentifier else { return false }
+        return neverOpen.contains(id)
     }
 
     private static func attribute(_ element: AXUIElement, _ name: String) -> String? {

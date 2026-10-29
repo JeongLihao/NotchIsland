@@ -3,6 +3,14 @@ import Darwin
 @testable import NotchIsland
 
 final class BehaviorTests: XCTestCase {
+    /// iPhone 转发的通知来源是「iPhone镜像」，浮屿永远不能打开它；别的应用照常可以打开
+    @MainActor
+    func testNeverOpensIPhoneMirroring() {
+        XCTAssertTrue(MessageMonitor.isBlocked(URL(fileURLWithPath: "/System/Applications/iPhone Mirroring.app")))
+        XCTAssertFalse(MessageMonitor.isBlocked(URL(fileURLWithPath: "/System/Applications/Utilities/Script Editor.app")))
+        XCTAssertFalse(MessageMonitor.isBlocked(URL(fileURLWithPath: "/System/Applications/Messages.app")))
+    }
+
     func testInterruptedNoticeResumesBeforeWaitingMessages() {
         var queue = NoticeQueue<String>()
         queue.append("下一条消息", duration: 5)
