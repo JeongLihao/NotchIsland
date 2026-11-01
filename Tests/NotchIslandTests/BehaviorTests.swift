@@ -3,6 +3,34 @@ import Darwin
 @testable import NotchIsland
 
 final class BehaviorTests: XCTestCase {
+    /// 全屏判断：用 10-31 实测记下的窗口位置（屏幕 1408×881，菜单栏高 30）
+    @MainActor
+    func testFullscreenDetection() {
+        let screen = CGSize(width: 1408, height: 881)
+        // Edge 全屏：拆成标签栏、地址栏、工具条、网页内容，没有一个整屏大，但合起来铺满
+        let edge: [(pid: pid_t, bounds: CGRect)] = [
+            (1, CGRect(x: 0, y: 0, width: 1408, height: 41)),
+            (1, CGRect(x: 0, y: 41, width: 1408, height: 40)),
+            (1, CGRect(x: 0, y: 0, width: 1408, height: 117)),
+            (1, CGRect(x: 0, y: 81, width: 1408, height: 800)),
+        ]
+        XCTAssertTrue(NotchController.coversScreen(edge, screen: screen))
+        // 普通全屏应用：一个整屏大的窗口
+        XCTAssertTrue(NotchController.coversScreen([(2, CGRect(x: 0, y: 0, width: 1408, height: 881))], screen: screen))
+        // Edge 平时最大化：盖不到菜单栏那一条，不算全屏
+        XCTAssertFalse(NotchController.coversScreen([(1, CGRect(x: 4, y: 30, width: 1400, height: 761))], screen: screen))
+        // 分屏：两个应用各占一半，也是全屏空间
+        XCTAssertTrue(NotchController.coversScreen([
+            (1, CGRect(x: 0, y: 0, width: 704, height: 881)),
+            (2, CGRect(x: 704, y: 0, width: 704, height: 881)),
+        ], screen: screen))
+        // 平时桌面上两个窗口并排摆满（菜单栏下面），不算
+        XCTAssertFalse(NotchController.coversScreen([
+            (1, CGRect(x: 0, y: 30, width: 704, height: 851)),
+            (2, CGRect(x: 704, y: 30, width: 704, height: 851)),
+        ], screen: screen))
+    }
+
     /// iPhone 转发的通知来源是「iPhone镜像」，浮屿永远不能打开它；别的应用照常可以打开
     @MainActor
     func testNeverOpensIPhoneMirroring() {

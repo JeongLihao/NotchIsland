@@ -371,11 +371,14 @@ final class NotchController {
         }
     }
 
-    /// 立刻查一次；切换空间的动画还没走完时窗口列表可能没更新，0.7 秒后再查一次
+    /// 立刻查一次，0.7 秒、1.5 秒后再各查一次
     private func scheduleVisibilityCheck() {
         updateVisibility()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
-            MainActor.assumeIsolated { self?.updateVisibility() }
+        // 切换空间的动画还没走完时窗口列表可能没更新，过一会儿再各查一次（浏览器全屏比较慢）
+        for delay in [0.7, 1.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                MainActor.assumeIsolated { self?.updateVisibility() }
+            }
         }
     }
 
@@ -404,28 +407,47 @@ final class NotchController {
         }
     }
 
-    /// 两种情况都算全屏：
-    /// 1. 有普通窗口和整块屏幕一样大；
-    /// 2. 菜单栏窗口不在屏幕上（全屏空间里菜单栏是收起的），前提是用户没设置「自动隐藏菜单栏」。
+    /// 有别的应用全屏在这块屏幕上吗？
+    /// 同一个应用的普通窗口合起来能铺满整块屏幕（连菜单栏那条也盖住）就算全屏：
+    /// 普通窗口盖不到菜单栏那一条，只有全屏能。不能只找「和屏幕一样大的单个窗口」——
+    /// Edge / Chrome 全屏时拆成标签栏、地址栏、网页内容好几个窗口，没有一个是整屏大（10-31 实测）。
+    /// （以前还看「菜单栏窗口在不在」，但全屏空间里系统照样报告菜单栏在，那条一直没用，去掉了。）
     private static func hasFullscreenWindow(on screen: NSScreen) -> Bool {
+        // 首选：直接问系统这块屏幕当前的空间是不是全屏空间（类型 4）。
+        // 光看窗口位置不可靠：Edge 全屏时鼠标碰到顶边，菜单栏滑下来，标签栏跟着往下挪，
+        // 那一刻就不像全屏了，正好赶上复查就把刘海放回来了（11-01 实测）
+        if let type = SpaceInfo.currentSpaceType(of: screen) { return type == SpaceInfo.fullscreenType }
+        // 系统接口用不了时才退回按窗口位置猜
         guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
                 as? [[String: Any]] else { return false }
         let myPID = ProcessInfo.processInfo.processIdentifier
-        // 第一块屏幕在 CG 坐标里原点就是 (0, 0)
-        let target = CGRect(origin: .zero, size: screen.frame.size)
-        var menuBarShown = false
+        var list: [(pid: pid_t, bounds: CGRect)] = []
         for window in windows {
-            guard (window[kCGWindowOwnerPID as String] as? pid_t) != myPID,
-                  let layer = window[kCGWindowLayer as String] as? Int,
+            guard let pid = window[kCGWindowOwnerPID as String] as? pid_t, pid != myPID,
+                  (window[kCGWindowLayer as String] as? Int) == 0,
                   let dict = window[kCGWindowBounds as String] as? NSDictionary,
                   let bounds = CGRect(dictionaryRepresentation: dict as CFDictionary) else { continue }
-            if layer == 0, bounds == target { return true }
-            if layer == Int(CGWindowLevelForKey(.mainMenuWindow)), bounds.minY == 0, bounds.width == target.width {
-                menuBarShown = true
-            }
+            list.append((pid, bounds))
         }
-        let autoHidesMenuBar = UserDefaults.standard.bool(forKey: "_HIHideMenuBar")
-        return !menuBarShown && !autoHidesMenuBar
+        return coversScreen(list, screen: screen.frame.size)
+    }
+
+    /// 把每个应用的普通窗口合起来，看有没有哪个应用铺满了整块屏幕；或者是分屏（第一块屏幕在 CG 坐标里原点是 (0, 0)）
+    static func coversScreen(_ windows: [(pid: pid_t, bounds: CGRect)], screen: CGSize) -> Bool {
+        var union: [pid_t: CGRect] = [:]
+        for (pid, bounds) in windows {
+            union[pid] = union[pid].map { $0.union(bounds) } ?? bounds
+        }
+        let tolerance: CGFloat = 1.5
+        func fills(_ rect: CGRect) -> Bool {
+            rect.minX <= tolerance && rect.minY <= tolerance
+                && rect.maxX >= screen.width - tolerance && rect.maxY >= screen.height - tolerance
+        }
+        if union.values.contains(where: fills) { return true }
+        // 分屏（两个应用各占一半）也是全屏空间：贴着屏幕顶边的窗口合起来铺满
+        let touchingTop = windows.map(\.bounds).filter { $0.minY <= tolerance }
+        guard let first = touchingTop.first else { return false }
+        return fills(touchingTop.dropFirst().reduce(first) { $0.union($1) })
     }
 
     /// 第一块屏幕就是带菜单栏的那块
