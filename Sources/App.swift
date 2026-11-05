@@ -185,15 +185,21 @@ final class NotchModel: ObservableObject {
         onExpandedChange?(value)
     }
 
-    /// 出场：从顶边「垂」下来并带一点回弹；退场不需要动画（窗口已经在别的空间里）
-    func setPresented(_ value: Bool) {
+    /// 出场：从顶边「垂」下来并带一点回弹；退场一般不需要动画（窗口已经在别的空间里），
+    /// 全屏时临时冒出来显示音量 / 亮度后要缩回去，那时用 animated
+    func setPresented(_ value: Bool, animated: Bool = false) {
         guard value != isPresented else { return }
         if value {
             withAnimation(.spring(response: 0.55, dampingFraction: 0.68)) { isPresented = true }
+        } else if animated {
+            withAnimation(Self.closeSpring) { isPresented = false }
         } else {
             isPresented = false
         }
     }
+
+    /// 音量 / 亮度提示出现、结束时通知窗口：全屏时要临时把岛放出来
+    var onHUDVisibleChange: ((Bool) -> Void)?
 
     func setHovering(_ value: Bool) {
         guard value != isHovering, !isExpanded else { return }
@@ -224,6 +230,7 @@ final class NotchModel: ObservableObject {
             notice = nil
         }
         scheduleHide(after: 1.6)
+        onHUDVisibleChange?(true)
     }
 
     /// 点消息打开对应应用，随后继续显示排队的提示。
@@ -262,6 +269,7 @@ final class NotchModel: ObservableObject {
 
     private func advanceNotice() {
         hudHide?.cancel()
+        let hadHUD = hud != nil
         if !isExpanded, let next = noticeQueue.pop() {
             presentNotice(next.value, duration: next.duration)
         } else {
@@ -270,6 +278,7 @@ final class NotchModel: ObservableObject {
                 notice = nil
             }
         }
+        if hadHUD { onHUDVisibleChange?(false) }
     }
 
     private func scheduleHide(after seconds: Double) {
@@ -300,6 +309,11 @@ final class NotchController {
     private let panel: NotchPanel
     private var monitors: [Any] = []
     private var leaveTimer: Timer?
+    /// 别的应用全屏中（岛平时藏起来）
+    private var inFullscreen = false
+    /// 全屏时为了显示音量 / 亮度临时冒出来
+    private var peeking = false
+    private var peekEnd: DispatchWorkItem?
 
     private static let canvas = NSSize(width: 680, height: 240)
 
@@ -328,6 +342,9 @@ final class NotchController {
         panel.contentView = host
 
         // 收起时不用处理：通常是点了别处，那个窗口自然会成为活动窗口
+        model.onHUDVisibleChange = { [weak self] visible in
+            self?.hudVisibilityChanged(visible)
+        }
         model.onExpandedChange = { [weak self] expanded in
             if expanded { self?.panel.makeKey() }
             self?.trackMouse()
@@ -386,13 +403,57 @@ final class NotchController {
     private func updateVisibility() {
         guard let screen else { return }
         let hide = Self.hasFullscreenWindow(on: screen)
-        if hide, panel.isVisible {
+        inFullscreen = hide
+        if hide, panel.isVisible, !peeking {
             model.setExpanded(false)
             model.setPresented(false)
             panel.orderOut(nil)
-        } else if !hide, !panel.isVisible {
-            present()
+        } else if !hide {
+            if peeking {
+                // 正在缩回去时退出了全屏：直接回到平时的样子
+                endPeek()
+                model.setPresented(true)
+            }
+            if !panel.isVisible { present() }
         }
+    }
+
+    /// 全屏时调音量 / 亮度：岛临时从顶边垂下来显示提示，提示结束后缩回去再藏起来。
+    /// 平时岛不进全屏空间（免得进全屏的那一下闪一下），只在冒出来的这段时间允许。
+    private func hudVisibilityChanged(_ visible: Bool) {
+        guard inFullscreen else { return }
+        if visible {
+            peekEnd?.cancel()
+            peekEnd = nil
+            guard !peeking else { return }
+            peeking = true
+            panel.collectionBehavior.insert(.fullScreenAuxiliary)
+            panel.ignoresMouseEvents = true
+            model.setPresented(false)
+            panel.orderFrontRegardless()
+            // 下一轮再出场，才有从顶边垂下来的动画
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.model.setPresented(true) }
+            }
+        } else if peeking {
+            model.setPresented(false, animated: true)
+            let work = DispatchWorkItem { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.peeking, self.inFullscreen else { return }
+                    self.panel.orderOut(nil)
+                    self.endPeek()
+                }
+            }
+            peekEnd = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45, execute: work)
+        }
+    }
+
+    private func endPeek() {
+        peekEnd?.cancel()
+        peekEnd = nil
+        peeking = false
+        panel.collectionBehavior.remove(.fullScreenAuxiliary)
     }
 
     /// 窗口先以「缩在顶边」的状态出现，等切换空间的动画差不多结束再弹出来
