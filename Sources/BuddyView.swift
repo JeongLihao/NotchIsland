@@ -99,14 +99,21 @@ struct BuddySection: View {
     /// 输入框 + 最多 3 条没做的事，点圆圈划掉
     private var notesPanel: some View {
         VStack(alignment: .leading, spacing: 4) {
-            TextField("记一件事，回车保存", text: $draft)
-                .textFieldStyle(.plain)
-                .font(.system(size: 11))
-                .focused($focused)
-                .onSubmit {
-                    notes.add(draft)
-                    draft = ""
-                }
+            // 面板窄，提示只写「记一件事」，右边放个 ↩︎ 表示回车保存（原来整句会被截掉）
+            HStack(spacing: 4) {
+                TextField("记一件事", text: $draft)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 11))
+                    .focused($focused)
+                    .onSubmit {
+                        notes.add(draft)
+                        draft = ""
+                    }
+                Image(systemName: "return")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .help("回车保存")
+            }
                 .padding(.horizontal, 7)
                 .padding(.vertical, 4)
                 .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(0.08)))
