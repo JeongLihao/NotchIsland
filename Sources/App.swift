@@ -63,6 +63,7 @@ final class NotchModel: ObservableObject {
     let shelf = ShelfStore()
     let messages = MessageMonitor()
     let buddy = BuddyStore()
+    let notes = NotesStore()
     private let arrivals = ArrivalWatcher()
     /// 截图和下载自动放进暂存区
     @Published var autoShelf = UserDefaults.standard.object(forKey: "autoShelf") as? Bool ?? true {
@@ -548,8 +549,9 @@ final class NotchController {
         model.setHovering(inside)
         panel.ignoresMouseEvents = !(inside || model.isExpanded)
 
-        // 按着鼠标（正在把文件拖进 / 拖出暂存区）时不收起，松开后再动鼠标才收
-        guard model.isExpanded, model.shelf.previewURL == nil, !inside, !Self.mouseIsDown else {
+        // 按着鼠标（正在把文件拖进 / 拖出暂存区）时不收起，松开后再动鼠标才收；
+        // 正在写随手记时也不收（Esc / 点外面照样收）
+        guard model.isExpanded, model.shelf.previewURL == nil, !model.notes.isEditing, !inside, !Self.mouseIsDown else {
             leaveTimer?.invalidate()
             leaveTimer = nil
             return
@@ -560,7 +562,8 @@ final class NotchController {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.leaveTimer = nil
-                if self.model.shelf.previewURL == nil, !self.mouseIsInside(), !Self.mouseIsDown { self.model.setExpanded(false) }
+                if self.model.shelf.previewURL == nil, !self.model.notes.isEditing,
+                   !self.mouseIsInside(), !Self.mouseIsDown { self.model.setExpanded(false) }
             }
         }
     }

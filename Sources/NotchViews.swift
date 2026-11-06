@@ -427,7 +427,7 @@ struct ExpandedView: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack(spacing: 12) {
-                MusicSection(music: music, buddy: model.buddy, system: system).frame(maxWidth: .infinity)
+                MusicSection(music: music, buddy: model.buddy, system: system, notes: model.notes).frame(maxWidth: .infinity)
                 Rectangle().fill(.quaternary).frame(width: 1).padding(.vertical, 4)
                 StatsSection(system: system).frame(width: 108)
             }
@@ -454,6 +454,7 @@ struct MusicSection: View {
     @ObservedObject var music: MusicMonitor
     let buddy: BuddyStore
     let system: SystemMonitor
+    let notes: NotesStore
     @State private var showsBuddy = false
 
     var body: some View {
@@ -510,7 +511,7 @@ struct MusicSection: View {
             }
         } else {
             // 不放歌时左边不空着：小克报天气、日程，心情跟着电脑走
-            BuddySection(buddy: buddy, system: system).padding(.trailing, music.track != nil ? 24 : 0)
+            BuddySection(buddy: buddy, system: system, notes: notes).padding(.trailing, music.track != nil ? 24 : 0)
         }
     }
 }

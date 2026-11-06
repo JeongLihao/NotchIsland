@@ -4,6 +4,12 @@ import SwiftUI
 struct BuddySection: View {
     @ObservedObject var buddy: BuddyStore
     @ObservedObject var system: SystemMonitor
+    @ObservedObject var notes: NotesStore
+    /// 随手记：点 ✏️ 后气泡换成输入框和待办列表
+    @State private var writing = false
+    @State private var draft = ""
+    @FocusState private var focused: Bool
+    @State private var cheer: String?
     /// 彩蛋：2 秒内连戳 5 次，小克会抗议一下
     @State private var pokes: [Date] = []
     @State private var protest: String?
@@ -20,25 +26,35 @@ struct BuddySection: View {
     }
 
     var body: some View {
-        let lines = BuddyLines.lines(
+        // 还有没做的事时，小克先提这个
+        let lines = BuddyLines.noteLines(pending: notes.pending.map(\.text)) + BuddyLines.lines(
             now: Date(), weather: buddy.weather, event: buddy.nextEvent, mood: mood,
             calendarDenied: buddy.calendarDenied, locationDenied: buddy.locationDenied
         )
-        let line = protest ?? sceneLine ?? lines[buddy.lineIndex % lines.count]
-        HStack(spacing: 8) {
+        let line = protest ?? cheer ?? sceneLine ?? lines[buddy.lineIndex % lines.count]
+        HStack(alignment: .center, spacing: 8) {
             BuddyCharacter(mood: mood, scene: scene) { poke() }
             .frame(width: 56, height: 52)
-            SpeechBubble {
-                Text(line)
-                    .font(.system(size: 11, weight: .medium))
-                    .lineSpacing(2)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .id(line)
+            if writing {
+                notesPanel
                     .transition(.opacity.combined(with: .offset(y: 4)))
+            } else {
+                SpeechBubble {
+                    Text(line)
+                        .font(.system(size: 11, weight: .medium))
+                        .lineSpacing(2)
+                        .lineLimit(3)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .id(line)
+                        .transition(.opacity.combined(with: .offset(y: 4)))
+                }
+                .transition(.opacity.combined(with: .offset(y: 4)))
             }
             Spacer(minLength: 0)
+            pencil
         }
+        .onChange(of: focused) { _, value in notes.isEditing = value }
+        .onDisappear { notes.isEditing = false }
         .task(id: cue?.id) {
             guard let cue else {
                 scene = .idle
@@ -53,6 +69,94 @@ struct BuddySection: View {
                 scene = .idle
                 sceneLine = nil
             }
+        }
+    }
+
+    /// ✏️：点一下打开随手记，再点一下回到小克说话；有没做的事时右上角显示件数
+    private var pencil: some View {
+        Button(action: toggleWriting) {
+            Image(systemName: writing ? "checkmark" : "square.and.pencil")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 22, height: 22)
+                .contentShape(Rectangle())
+                .overlay(alignment: .topTrailing) {
+                    if !writing, !notes.pending.isEmpty {
+                        Text("\(notes.pending.count)")
+                            .font(.system(size: 7.5, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .frame(minWidth: 11, minHeight: 11)
+                            .background(Circle().fill(Color(red: 215 / 255, green: 119 / 255, blue: 87 / 255)))
+                            .offset(x: 3, y: -2)
+                    }
+                }
+        }
+        .buttonStyle(.plain)
+        .help(writing ? "回到小克" : "随手记")
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    /// 输入框 + 最多 3 条没做的事，点圆圈划掉
+    private var notesPanel: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField("记一件事，回车保存", text: $draft)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11))
+                .focused($focused)
+                .onSubmit {
+                    notes.add(draft)
+                    draft = ""
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 4)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(.primary.opacity(0.08)))
+            if notes.notes.isEmpty {
+                Text("还没有要记的事").font(.system(size: 10)).foregroundStyle(.tertiary)
+            }
+            ForEach(notes.notes.prefix(3)) { note in
+                Button {
+                    notes.complete(note.id)
+                    cheerUp()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: note.done ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 10))
+                            .foregroundStyle(note.done ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                        Text(note.text)
+                            .font(.system(size: 10.5))
+                            .lineLimit(1)
+                            .strikethrough(note.done)
+                            .foregroundStyle(note.done ? AnyShapeStyle(.tertiary) : AnyShapeStyle(.primary))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity)
+            }
+            if notes.notes.count > 3 {
+                Text("还有 \(notes.notes.count - 3) 条…").font(.system(size: 9.5)).foregroundStyle(.tertiary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func toggleWriting() {
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { writing.toggle() }
+        if writing {
+            DispatchQueue.main.async { focused = true }
+        } else {
+            focused = false
+            notes.isEditing = false
+            draft = ""
+        }
+    }
+
+    /// 划掉一件事，小克夸一句（回到说话时能看到）
+    private func cheerUp() {
+        let line = BuddyLines.doneLines.randomElement()
+        withAnimation { cheer = line }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
+            if cheer == line { withAnimation { cheer = nil } }
         }
     }
 
