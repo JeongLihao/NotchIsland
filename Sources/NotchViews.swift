@@ -127,6 +127,10 @@ struct NotchRootView: View {
                     insertion: .blurScale.animation(.easeOut(duration: 0.2).delay(0.12)),
                     removal: .blurScale.animation(.easeIn(duration: 0.1))
                 ))
+        } else if model.slim {
+            // 贴边细线：在放歌时中间亮一小段封面主色
+            SlimLine(tint: music.showsInCollapsed ? Color(nsColor: music.artworkTint ?? .white) : nil)
+                .transition(.opacity)
         } else {
             CollapsedView(music: music, privacy: privacy, shelf: shelf, messages: messages)
                 .onBlack()
@@ -151,6 +155,10 @@ struct NotchRootView: View {
         Toggle("截图和下载自动暂存", isOn: Binding(
             get: { model.autoShelf },
             set: { model.autoShelf = $0 }
+        ))
+        Toggle("收起时贴边（不挡菜单栏图标）", isOn: Binding(
+            get: { model.slim },
+            set: { model.setSlim($0) }
         ))
         Divider()
         Button("退出浮屿") { NSApp.terminate(nil) }
@@ -204,6 +212,20 @@ private struct Pop: ViewModifier {
 }
 
 // MARK: - 收起
+
+/// 贴边模式收起时的细线：本身就是黑色的岛，放歌时中间亮一小段颜色
+struct SlimLine: View {
+    let tint: Color?
+
+    var body: some View {
+        ZStack {
+            if let tint {
+                Capsule().fill(tint.opacity(0.9)).frame(width: 36, height: 2)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
 
 /// 平时什么都不显示：有歌在放时露出封面和音柱，暂存区有文件时显示个数，
 /// 麦克风 / 摄像头在用时右边亮小点

@@ -69,6 +69,15 @@ final class NotchModel: ObservableObject {
     @Published var autoShelf = UserDefaults.standard.object(forKey: "autoShelf") as? Bool ?? true {
         didSet { UserDefaults.standard.set(autoShelf, forKey: "autoShelf") }
     }
+    /// 收起时贴边：压成贴着屏幕顶边的一条细线，底下的菜单栏图标大部分露出来、点得到
+    /// （没有刘海的 Mac 上系统不会让图标绕开假刘海，11-13 试过占位块、按 ⌘ 让开都不好用）
+    @Published private(set) var slim = UserDefaults.standard.bool(forKey: "slimCollapsed")
+
+    func setSlim(_ value: Bool) {
+        UserDefaults.standard.set(value, forKey: "slimCollapsed")
+        withAnimation(Self.openSpring) { slim = value }
+    }
+    static let slimHeight: CGFloat = 5
     private var hudHide: DispatchWorkItem?
     private var noticeQueue = NoticeQueue<Notice>()
     private var noticeDuration: TimeInterval = 1.8
@@ -141,6 +150,7 @@ final class NotchModel: ObservableObject {
         // 在放（或刚暂停）时右边有封面和音柱，亮麦克风 / 摄像头小点要再让出一点位置
         let playing = music.showsInCollapsed
         let dots = playing && (privacy.micActive || privacy.cameraActive || messages.unread > 0) ? 12.0 : 0
+        if slim { return CGSize(width: playing ? 150 : 110, height: Self.slimHeight) }
         let base = CGSize(width: (playing ? 150 : 110) + dots, height: pillHeight)
         return isHovering ? CGSize(width: base.width + 10, height: base.height + 3) : base
     }
@@ -536,8 +546,9 @@ final class NotchController {
             width: size.width,
             height: size.height + 2
         )
-        // 拖着文件时范围放宽一点，好瞄准
-        let margin: CGFloat = model.isExpanded ? -16 : (Self.mouseIsDown ? -12 : -4)
+        // 拖着文件时范围放宽一点，好瞄准；贴边细线不放宽，免得挡住底下图标的点击
+        let slimLine = model.slim && !model.isExpanded && model.hud == nil && model.notice == nil
+        let margin: CGFloat = model.isExpanded ? -16 : (Self.mouseIsDown ? -12 : (slimLine ? 0 : -4))
         return rect.insetBy(dx: margin, dy: margin).contains(NSEvent.mouseLocation)
     }
 
