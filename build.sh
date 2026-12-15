@@ -14,8 +14,14 @@ clang -dynamiclib -fobjc-arc -framework Foundation -o "$APP/Contents/Resources/N
 cp Info.plist "$APP/Contents/"
 # 图标由 Icon/make-icon.swift 生成，改设计后重新生成 Icon/AppIcon.icns
 cp Icon/AppIcon.icns "$APP/Contents/Resources/"
-# 用固定的开发者证书签名：辅助功能权限认的是证书，重新编译后不用再授权一次
-codesign --force --sign "Apple Development" "$APP"
+# 有开发者证书就用它签名：辅助功能权限认的是证书，重新编译后不用再授权一次。
+# 没有证书时用临时签名，能运行，但每次重新编译后要重新允许辅助功能。
+if security find-identity -v -p codesigning 2>/dev/null | grep -q "Apple Development"; then
+    codesign --force --sign "Apple Development" "$APP"
+else
+    echo "没找到「Apple Development」证书，改用临时签名（ad-hoc）"
+    codesign --force --sign - "$APP"
+fi
 
 echo "已生成 $APP"
 
